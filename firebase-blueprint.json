@@ -1,0 +1,198 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user INotes defaults, sequential INote counter, sorting preference, and global keyword color rules. Contains no PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "defaultFont": {
+          "type": "string",
+          "enum": ["jakarta", "lora", "caveat", "mono", "dmsans", "fraunces"]
+        },
+        "defaultFontSize": {
+          "type": "string",
+          "enum": ["sm", "md", "lg", "xl"]
+        },
+        "defaultPaperColor": {
+          "type": "string",
+          "enum": ["butter", "ivory", "mint", "sky", "blush", "lavender", "charcoal"]
+        },
+        "nextUntitledNumber": {
+          "type": "integer",
+          "description": "Next sequential number used for untitled notes (INote 1, INote 2, ...)."
+        },
+        "sortBy": {
+          "type": "string",
+          "enum": ["dateDesc", "titleAsc"]
+        },
+        "globalKeywords": {
+          "type": "array",
+          "description": "Bounded list (max 30) of global keyword color rules."
+        },
+        "stickyAlwaysOnTop": {
+          "type": "boolean",
+          "description": "When true, notes open as always-on-top floating sticky windows."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "defaultFont",
+        "defaultFontSize",
+        "defaultPaperColor",
+        "nextUntitledNumber",
+        "sortBy",
+        "globalKeywords",
+        "stickyAlwaysOnTop",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "An individual sticky note with title, note type, freeform body, list items, to-do items, up to 3x10 table, styling, per-note keyword rules, and image metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "isAutoTitle": {
+          "type": "boolean"
+        },
+        "autoTitleNumber": {
+          "type": "integer"
+        },
+        "noteType": {
+          "type": "string",
+          "enum": ["note", "list", "todo", "table"]
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "listStyle": {
+          "type": "string",
+          "enum": ["bullet", "numbered"]
+        },
+        "listItems": {
+          "type": "array",
+          "description": "Bounded list (max 150) of bullet or numbered items."
+        },
+        "todoItems": {
+          "type": "array",
+          "description": "Bounded list (max 150) of checkable to-do items."
+        },
+        "hasTable": {
+          "type": "boolean"
+        },
+        "tableHeaders": {
+          "type": "array",
+          "description": "Bounded list (max 3) of column header strings."
+        },
+        "tableRows": {
+          "type": "array",
+          "description": "Bounded list (max 10) of row objects containing up to 3 cell strings."
+        },
+        "paperColor": {
+          "type": "string",
+          "enum": ["butter", "ivory", "mint", "sky", "blush", "lavender", "charcoal"]
+        },
+        "fontFamily": {
+          "type": "string",
+          "enum": ["jakarta", "lora", "caveat", "mono", "dmsans", "fraunces"]
+        },
+        "fontSize": {
+          "type": "string",
+          "enum": ["sm", "md", "lg", "xl"]
+        },
+        "useCustomKeywords": {
+          "type": "boolean"
+        },
+        "keywordRules": {
+          "type": "array",
+          "description": "Bounded list (max 30) of per-note keyword highlight rules."
+        },
+        "imageMeta": {
+          "type": "array",
+          "description": "Bounded list (max 12) of local IndexedDB image attachment descriptors."
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "isAutoTitle",
+        "autoTitleNumber",
+        "noteType",
+        "body",
+        "listStyle",
+        "listItems",
+        "todoItems",
+        "hasTable",
+        "tableHeaders",
+        "tableRows",
+        "paperColor",
+        "fontFamily",
+        "fontSize",
+        "useCustomKeywords",
+        "keywordRules",
+        "imageMeta",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSettings"
+      },
+      "description": "Private non-PII INotes preferences and global keyword rules owned by userId."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/Note"
+      },
+      "description": "Private sticky notes belonging to userId, gated by parent /users/{userId} ownership."
+    }
+  }
+}

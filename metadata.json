@@ -1,0 +1,8 @@
+{
+  "name": "Nexus V2.0",
+  "description": "windows exe notepad app with unique features, including but not limited to:\n-Sticky notes (always on top)\n- keyword highlighting (both globally and per note.)\n-image pasting and basic image editing tools\n-Multi-page Notes\n",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

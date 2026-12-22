@@ -1,0 +1,261 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Reusable Security Primitives ===
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidFont(font) {
+      return font is string && font.size() <= 20 && font in ['jakarta', 'lora', 'caveat', 'mono', 'dmsans', 'fraunces'];
+    }
+
+    function isValidFontSize(size) {
+      return size is string && size.size() <= 8 && size in ['sm', 'md', 'lg', 'xl'];
+    }
+
+    function isValidPaperColor(color) {
+      return color is string && color.size() <= 20 && color in ['butter', 'ivory', 'mint', 'sky', 'blush', 'lavender', 'charcoal'];
+    }
+
+    function isValidNoteType(noteType) {
+      return noteType is string && noteType.size() <= 12 && noteType in ['note', 'list', 'todo', 'table'];
+    }
+
+    function isValidListStyle(listStyle) {
+      return listStyle is string && listStyle.size() <= 12 && listStyle in ['bullet', 'numbered'];
+    }
+
+    function isValidSortBy(sortBy) {
+      return sortBy is string && sortBy.size() <= 16 && sortBy in ['dateDesc', 'titleAsc'];
+    }
+
+    function isValidKeywordList(listVal) {
+      return listVal is list
+        && listVal.size() <= 30
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidListItems(listVal) {
+      return listVal is list
+        && listVal.size() <= 150
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidTodoItems(listVal) {
+      return listVal is list
+        && listVal.size() <= 150
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidTableHeaders(listVal) {
+      return listVal is list
+        && listVal.size() <= 3
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 120));
+    }
+
+    function isValidTableRows(listVal) {
+      return listVal is list
+        && listVal.size() <= 10
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidImageMeta(listVal) {
+      return listVal is list
+        && listVal.size() <= 12
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    // === Validation Blueprint: UserSettings ===
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'defaultFont', 'defaultFontSize', 'defaultPaperColor',
+          'nextUntitledNumber', 'sortBy', 'globalKeywords', 'stickyAlwaysOnTop',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'defaultFont', 'defaultFontSize', 'defaultPaperColor',
+          'nextUntitledNumber', 'sortBy', 'globalKeywords', 'stickyAlwaysOnTop',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidFont(data.defaultFont)
+        && isValidFontSize(data.defaultFontSize)
+        && isValidPaperColor(data.defaultPaperColor)
+        && data.nextUntitledNumber is int
+        && data.nextUntitledNumber >= 1
+        && data.nextUntitledNumber <= 1001
+        && isValidSortBy(data.sortBy)
+        && isValidKeywordList(data.globalKeywords)
+        && data.stickyAlwaysOnTop is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // === Validation Blueprint: Note ===
+    function isValidNote(data, userId, noteId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'isAutoTitle', 'autoTitleNumber',
+          'noteType', 'body', 'listStyle', 'listItems', 'todoItems',
+          'hasTable', 'tableHeaders', 'tableRows', 'paperColor',
+          'fontFamily', 'fontSize', 'useCustomKeywords', 'keywordRules',
+          'imageMeta', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'isAutoTitle', 'autoTitleNumber',
+          'noteType', 'body', 'listStyle', 'listItems', 'todoItems',
+          'hasTable', 'tableHeaders', 'tableRows', 'paperColor',
+          'fontFamily', 'fontSize', 'useCustomKeywords', 'keywordRules',
+          'imageMeta', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == noteId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.isAutoTitle is bool
+        && data.autoTitleNumber is int
+        && data.autoTitleNumber >= 0
+        && data.autoTitleNumber <= 1000
+        && isValidNoteType(data.noteType)
+        && data.body is string
+        && data.body.size() <= 50000
+        && isValidListStyle(data.listStyle)
+        && isValidListItems(data.listItems)
+        && isValidTodoItems(data.todoItems)
+        && data.hasTable is bool
+        && isValidTableHeaders(data.tableHeaders)
+        && isValidTableRows(data.tableRows)
+        && isValidPaperColor(data.paperColor)
+        && isValidFont(data.fontFamily)
+        && isValidFontSize(data.fontSize)
+        && data.useCustomKeywords is bool
+        && isValidKeywordList(data.keywordRules)
+        && isValidImageMeta(data.imageMeta)
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // === Master Gate Helper for Notes Subcollection ===
+    function hasValidUserParent(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // === Collection: /users/{userId} ===
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update preferences, global keywords, sticky mode, or INOTE counter
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'defaultFont', 'defaultFontSize', 'defaultPaperColor',
+            'nextUntitledNumber', 'sortBy', 'globalKeywords',
+            'stickyAlwaysOnTop', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // === Subcollection: /users/{userId}/notes/{noteId} ===
+      match /notes/{noteId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && resource.data.ownerId == request.auth.uid
+          && hasValidUserParent(userId);
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerId == request.auth.uid
+          && hasValidUserParent(userId);
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidNote(incoming(), userId, noteId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidUserParent(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidNote(incoming(), userId, noteId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && hasValidUserParent(userId)
+          && (
+            // Action 1: Edit note content, title, styling, or attachments
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'isAutoTitle', 'autoTitleNumber', 'noteType', 'body',
+              'listStyle', 'listItems', 'todoItems', 'hasTable', 'tableHeaders',
+              'tableRows', 'paperColor', 'fontFamily', 'fontSize',
+              'useCustomKeywords', 'keywordRules', 'imageMeta', 'pinned', 'updatedAt'
+            ])
+            ||
+            // Action 2: Pin / unpin toggle
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && existing().ownerId == request.auth.uid
+          && hasValidUserParent(userId);
+      }
+    }
+  }
+}
