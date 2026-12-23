@@ -36,19 +36,24 @@ public class BiometricAuthPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func authenticate(_ call: CAPPluginCall) {
-        let reason = call.getString("reason") ?? "Unlock your protected INotes"
+        let reason = call.getString("reason") ?? "Unlock NeXus"
+        let allowDevicePasscodeFallback = call.getBool("allowDevicePasscodeFallback") ?? false
         let context = LAContext()
-        context.localizedFallbackTitle = "Use 5-Digit PIN"
+        context.localizedFallbackTitle = allowDevicePasscodeFallback ? "Use Device Passcode" : "Use 5-Digit PIN"
+
+        let policy: LAPolicy = allowDevicePasscodeFallback
+            ? .deviceOwnerAuthentication
+            : .deviceOwnerAuthenticationWithBiometrics
 
         var authError: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) else {
+        guard context.canEvaluatePolicy(policy, error: &authError) else {
             let message = authError?.localizedDescription ?? "Face ID or Touch ID is not enabled on this device."
             call.reject(message, "NOT_AVAILABLE", authError)
             return
         }
 
         let biometryType = biometryTypeString(for: context.biometryType)
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { success, evaluateError in
+        context.evaluatePolicy(policy, localizedReason: reason) { success, evaluateError in
             DispatchQueue.main.async {
                 if success {
                     call.resolve([

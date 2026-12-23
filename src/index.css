@@ -1,19 +1,48 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
     --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-ui: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Default NeXus Theme Tokens (Cobalt Forge Light — overridden live by applyUIThemeToDocument) */
+    --nx-bg: #FFFFFF;
+    --nx-surface: #FFFFFF;
+    --nx-inactive: #F1F5F9;
+    --nx-hover: #E8EEF5;
+    --nx-active-soft: #DBEAFE;
+    --nx-accent: #1D4ED8;
+    --nx-accent-hover: #1E40AF;
+    --nx-accent-fg: #FFFFFF;
+    --nx-text: #0F172A;
+    --nx-text-inactive: #475569;
+    --nx-text-muted: #64748B;
+    --nx-text-active: #1D4ED8;
+    --nx-border: #CBD5E1;
+    --nx-border-active: #2563EB;
+    --nx-desk-dot: rgba(15, 23, 42, 0.11);
+    /* Exclusive Royal Purple strictly reserved for hyperlinks across all themes */
+    --nx-link: #834DD8;
   }
 
   body {
     font-family: var(--font-ui);
     overscroll-behavior: none;
+    background-color: var(--nx-bg);
+    color: var(--nx-text);
   }
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
+  }
+
+  a.nx-link,
+  .nx-link {
+    color: var(--nx-link) !important;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 }
 
@@ -42,7 +71,8 @@
 }
 
 .sticky-desk-grid {
-  background-image: radial-gradient(rgba(23, 23, 23, 0.08) 1px, transparent 1px);
+  background-color: var(--nx-bg);
+  background-image: radial-gradient(var(--nx-desk-dot) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 
@@ -52,6 +82,15 @@
 
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.electron-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.electron-no-drag {
+  -webkit-app-region: no-drag;
 }
 
 /* Custom subtle scrollbars for sticky sheets */

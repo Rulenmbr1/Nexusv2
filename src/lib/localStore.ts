@@ -101,7 +101,7 @@ function normalizeNote(raw: Record<string, unknown>): StickyNote {
   return {
     id: String(raw.id || createId('note')),
     ownerId: String(raw.ownerId || 'local'),
-    title: String(raw.title || 'INOTE 1'),
+    title: String(raw.title || 'NeXus 1'),
     isAutoTitle: Boolean(raw.isAutoTitle),
     autoTitleNumber: typeof raw.autoTitleNumber === 'number' ? raw.autoTitleNumber : 0,
     pages: pages.length > 0 ? pages : [createBlankContentPage('note')],
@@ -150,6 +150,10 @@ export function loadLocalSettings(): UserSettings {
       globalKeywords: Array.isArray(parsed.globalKeywords)
         ? parsed.globalKeywords
         : DEFAULT_USER_SETTINGS.globalKeywords,
+      shortcutOverrides:
+        parsed.shortcutOverrides && typeof parsed.shortcutOverrides === 'object'
+          ? parsed.shortcutOverrides
+          : DEFAULT_USER_SETTINGS.shortcutOverrides,
     };
   } catch {
     return DEFAULT_USER_SETTINGS;

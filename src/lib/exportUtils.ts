@@ -12,7 +12,7 @@ import { renderHandwritingToDataUrl } from './handwriting';
 export function formatNoteAsPlainText(note: StickyNote): string {
   const parts: string[] = [];
   const title =
-    note.title.trim() || (note.autoTitleNumber > 0 ? `INOTE ${note.autoTitleNumber}` : 'Untitled INote');
+    note.title.trim() || (note.autoTitleNumber > 0 ? `NeXus ${note.autoTitleNumber}` : 'NeXus Note');
   parts.push(title);
   parts.push('='.repeat(Math.min(40, title.length)));
 
@@ -89,7 +89,7 @@ export function buildSmsHref(note: StickyNote): string {
 
 export function buildEmailHref(note: StickyNote): string {
   const subject =
-    note.title.trim() || (note.autoTitleNumber > 0 ? `INOTE ${note.autoTitleNumber}` : 'INotes Note');
+    note.title.trim() || (note.autoTitleNumber > 0 ? `NeXus ${note.autoTitleNumber}` : 'NeXus Note');
   const body = formatNoteAsPlainText(note);
   return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
@@ -184,7 +184,7 @@ export function buildNotePdfDocument(
   const rules = getEffectiveKeywordRules(note, settings);
   const mutedRgb = theme.isDark ? [156, 163, 175] : [115, 110, 95];
   const noteTitle =
-    note.title.trim() || (note.autoTitleNumber > 0 ? `INOTE ${note.autoTitleNumber}` : 'INOTE');
+    note.title.trim() || (note.autoTitleNumber > 0 ? `NeXus ${note.autoTitleNumber}` : 'NeXus');
 
   const paintPageBg = () => {
     doc.setFillColor(theme.pdfRgb[0], theme.pdfRgb[1], theme.pdfRgb[2]);
@@ -222,7 +222,7 @@ export function buildNotePdfDocument(
     doc.setTextColor(mutedRgb[0], mutedRgb[1], mutedRgb[2]);
     const updatedStr = new Date(note.updatedAtMs).toLocaleString();
     doc.text(
-      `INotes  ·  Page ${pageIdx + 1} of ${note.pages.length}  ·  Updated ${updatedStr}`,
+      `NeXus  ·  Page ${pageIdx + 1} of ${note.pages.length}  ·  Updated ${updatedStr}`,
       margin,
       y
     );
@@ -469,7 +469,7 @@ export function buildNotePdfDocument(
     }
   });
 
-  const safeName = noteTitle.replace(/[^a-zA-Z0-9_\- ]+/g, '').trim() || 'INote';
+  const safeName = noteTitle.replace(/[^a-zA-Z0-9_\- ]+/g, '').trim() || 'NeXus';
   return { doc, filename: `${safeName}.pdf` };
 }
 
@@ -516,7 +516,7 @@ export async function shareNoteViaSystemSheet(
   mode: 'text' | 'pdf'
 ): Promise<'shared' | 'fallback-downloaded' | 'fallback-copied' | 'cancelled' | 'failed'> {
   const title =
-    note.title.trim() || (note.autoTitleNumber > 0 ? `INOTE ${note.autoTitleNumber}` : 'INotes');
+    note.title.trim() || (note.autoTitleNumber > 0 ? `NeXus ${note.autoTitleNumber}` : 'NeXus');
 
   if (mode === 'pdf') {
     const { doc, filename } = buildNotePdfDocument(note, settings, imageMap);

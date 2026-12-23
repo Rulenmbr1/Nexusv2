@@ -22,16 +22,18 @@ function readPngHeader(filePath: string) {
 test('Capacitor config and package.json iOS scripts are configured', () => {
   const capConfig = fs.readFileSync(rel('capacitor.config.ts'), 'utf8');
   assert.match(capConfig, /appId:\s*['"]com\.inotes\.app['"]/);
-  assert.match(capConfig, /appName:\s*['"]INotes['"]/);
+  assert.match(capConfig, /appName:\s*['"]NeXus['"]/);
   assert.match(capConfig, /webDir:\s*['"]dist['"]/);
 
   const pkg = JSON.parse(fs.readFileSync(rel('package.json'), 'utf8'));
   assert.ok(pkg.dependencies['@capacitor/core'], '@capacitor/core must be installed');
   assert.ok(pkg.dependencies['@capacitor/cli'], '@capacitor/cli must be installed');
   assert.ok(pkg.dependencies['@capacitor/ios'], '@capacitor/ios must be installed');
-  assert.equal(pkg.scripts['ios:sync'], 'npm run build && npx cap sync ios');
+  assert.equal(pkg.scripts['ios:build:web'], 'node scripts/build-ios-web.mjs');
+  assert.equal(pkg.scripts['ios:sync'], 'npm run ios:build:web && npx cap sync ios');
   assert.equal(pkg.scripts['ios:open'], 'npx cap open ios');
   assert.equal(pkg.scripts['ios:ipa'], 'bash scripts/build-ipa.sh');
+  assert.equal(pkg.scripts['ios:ipa:unsigned'], 'bash scripts/build-ipa.sh --unsigned');
 });
 
 test('Native Xcode project, Swift sources, SPM package, storyboards, and shared scheme exist', () => {
@@ -53,9 +55,11 @@ test('Native Xcode project, Swift sources, SPM package, storyboards, and shared 
     assert.ok(fs.existsSync(rel(p)), `Missing required iOS project file: ${p}`);
   }
 
+  const pkg = JSON.parse(fs.readFileSync(rel('package.json'), 'utf8'));
+  const expectedMarketingVersion = String(pkg.nexusVersion || '2.2').replace(/\./g, '\\.');
   const pbxproj = fs.readFileSync(rel('ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
   assert.match(pbxproj, /PRODUCT_BUNDLE_IDENTIFIER\s*=\s*com\.inotes\.app;/);
-  assert.match(pbxproj, /MARKETING_VERSION\s*=\s*1\.0\.0;/);
+  assert.match(pbxproj, new RegExp(`MARKETING_VERSION\\s*=\\s*${expectedMarketingVersion};`));
   assert.match(pbxproj, /PrivacyInfo\.xcprivacy in Resources/);
   assert.match(pbxproj, /BiometricAuthPlugin\.swift in Sources/);
   assert.match(pbxproj, /BridgeViewController\.swift in Sources/);
@@ -148,17 +152,36 @@ test('AppIcon is 1024x1024 opaque RGB PNG (no alpha channel) and Splash assets a
   }
 });
 
-test('IPA build script and macOS GitHub Actions workflow are valid and syntax-checked', () => {
+test('IPA build script, native iOS web builder, and macOS GitHub Actions workflow are configured for unsigned IPA builds', () => {
+  const webBuilderPath = rel('scripts/build-ios-web.mjs');
+  assert.ok(fs.existsSync(webBuilderPath), 'scripts/build-ios-web.mjs must exist');
+  execFileSync('node', ['--check', webBuilderPath]);
+
   const scriptPath = rel('scripts/build-ipa.sh');
   assert.ok(fs.existsSync(scriptPath), 'scripts/build-ipa.sh must exist');
   execFileSync('bash', ['-n', scriptPath]);
+
+  const scriptSrc = fs.readFileSync(scriptPath, 'utf8');
+  assert.match(scriptSrc, /CODE_SIGNING_ALLOWED=NO/);
+  assert.match(scriptSrc, /CODE_SIGNING_REQUIRED=NO/);
+  assert.match(scriptSrc, /CODE_SIGN_STYLE=Manual/);
+  assert.match(scriptSrc, /DEVELOPMENT_TEAM=""/);
+  assert.match(scriptSrc, /_CodeSignature/);
+  assert.match(scriptSrc, /zip -qry/);
+  assert.match(scriptSrc, /shasum -a 256/);
+
+  // Native iOS synced public bundle should not include PWA service worker files
+  assert.ok(!fs.existsSync(rel('ios/App/App/public/sw.js')), 'Native iOS bundle should omit sw.js');
+  assert.ok(!fs.existsSync(rel('ios/App/App/public/registerSW.js')), 'Native iOS bundle should omit registerSW.js');
 
   const workflowPath = rel('.github/workflows/build-ios-ipa.yml');
   assert.ok(fs.existsSync(workflowPath), '.github/workflows/build-ios-ipa.yml must exist');
   const workflow = fs.readFileSync(workflowPath, 'utf8');
   assert.match(workflow, /runs-on:\s*macos-/);
   assert.doesNotMatch(workflow, /cache:\s*['"]npm['"]/, 'Workflow must not require package-lock.json for setup-node cache');
-  assert.match(workflow, /--legacy-peer-deps/);
-  assert.match(workflow, /scripts\/build-ipa\.sh/);
+  assert.doesNotMatch(workflow, /--legacy-peer-deps/, 'Workflow should use clean npm install without --legacy-peer-deps');
+  assert.match(workflow, /npm install/);
+  assert.match(workflow, /npm run ios:ipa:unsigned/);
+  assert.match(workflow, /Payload\/App\.app\/Info\.plist/);
   assert.match(workflow, /upload-artifact/);
 });

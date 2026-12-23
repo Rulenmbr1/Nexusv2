@@ -9,3 +9,4 @@ coverage/
 *.ipa
 *.xcarchive
 ios/DerivedData/
+release/

@@ -1,0 +1,62 @@
+name: Build Windows Desktop Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_type:
+        description: 'Windows update package type (retroactive in-place update)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - installer
+          - portable
+
+jobs:
+  build-windows:
+    name: Build NeXus Windows Update (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Read NeXus version
+        id: meta
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json | ConvertFrom-Json
+          $ver = if ($pkg.nexusVersion) { $pkg.nexusVersion } else { $pkg.version }
+          "nexus_version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Type-check application
+        run: npm run lint
+
+      - name: Build Windows Portable Update (.exe)
+        if: ${{ inputs.package_type == 'portable' }}
+        run: npm run win:portable
+
+      - name: Build Windows In-Place Installer Update (.exe)
+        if: ${{ inputs.package_type == 'installer' }}
+        run: npm run win:installer
+
+      - name: Build Both Windows Update Packages (.exe)
+        if: ${{ inputs.package_type == 'both' }}
+        run: npm run win:dist
+
+      - name: Upload Windows Update .exe artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeXus-Windows-Update-${{ steps.meta.outputs.nexus_version }}-${{ inputs.package_type }}
+          path: |
+            release/*.exe
+            release/*.blockmap
+          if-no-files-found: error

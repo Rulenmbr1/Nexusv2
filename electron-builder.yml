@@ -1,0 +1,56 @@
+appId: com.nexus.desktop
+productName: NeXus
+copyright: Copyright © 2026 NeXus
+asar: true
+npmRebuild: false
+
+directories:
+  buildResources: build-resources
+  output: release
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - build-resources/icon.ico
+  - build-resources/tray-icon.png
+  - public/pwa-512x512.png
+  - package.json
+  - "!node_modules/**/*"
+
+fileAssociations:
+  - ext: nxnote
+    name: NeXus Note
+    description: NeXus Sticky Note Document
+    icon: build-resources/icon.ico
+
+win:
+  icon: build-resources/icon.ico
+  executableName: NeXus
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+
+portable:
+  artifactName: "NeXus 3.0 Portable Update.exe"
+
+nsis:
+  artifactName: "NeXus 3.0 Update.exe"
+  guid: "9f6b4e2a-5c1d-4a8e-9b7c-3d2e1f0a8c5b"
+  shortcutName: NeXus
+  uninstallDisplayName: NeXus
+  installerIcon: build-resources/icon.ico
+  uninstallerIcon: build-resources/icon.ico
+  installerHeaderIcon: build-resources/icon.ico
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  differentialPackage: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  menuCategory: false

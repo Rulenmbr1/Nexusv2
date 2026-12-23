@@ -66,9 +66,9 @@ export async function openAlwaysOnTopPiPWindow(
   const sizeSpec = FONT_SIZE_MAP[note.fontSize] || FONT_SIZE_MAP.md;
   const rules = getEffectiveKeywordRules(note, settings);
   const title =
-    note.title.trim() || (note.autoTitleNumber > 0 ? `INOTE ${note.autoTitleNumber}` : 'INOTE');
+    note.title.trim() || (note.autoTitleNumber > 0 ? `NeXus ${note.autoTitleNumber}` : 'NeXus');
 
-  pipWin.document.title = `${title} — INotes`;
+  pipWin.document.title = `${title} — NeXus`;
 
   const style = pipWin.document.createElement('style');
   style.textContent = `
@@ -193,7 +193,7 @@ export async function openAlwaysOnTopPiPWindow(
     if (page.kind === 'image') {
       const banner = pipWin.document.createElement('div');
       banner.className = 'img-banner';
-      banner.textContent = `Image Page: ${page.title || `Image ${page.imageNumber}`} (view & mark up in main INotes window)`;
+      banner.textContent = `Image Page: ${page.title || `Image ${page.imageNumber}`} (view & mark up in main NeXus window)`;
       body.appendChild(banner);
       return;
     }
@@ -219,7 +219,7 @@ export async function openAlwaysOnTopPiPWindow(
       } else {
         const banner = pipWin.document.createElement('div');
         banner.className = 'img-banner';
-        banner.textContent = 'Blank handwriting page — write in main INotes window.';
+        banner.textContent = 'Blank handwriting page — write in main NeXus window.';
         body.appendChild(banner);
       }
     } else if (contentPage.noteType === 'note') {

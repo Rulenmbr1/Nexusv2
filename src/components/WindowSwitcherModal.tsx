@@ -41,9 +41,9 @@ export const WindowSwitcherModal: React.FC<WindowSwitcherModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2.5">
-          <Layers className="w-5 h-5 text-amber-400" />
+          <Layers className="w-5 h-5 text-[var(--nx-text-active)]" />
           <h2 className="text-base font-semibold tracking-tight">
-            Open INotes Windows ({openNotes.length})
+            Open NeXus Windows ({openNotes.length})
           </h2>
         </div>
 
@@ -54,7 +54,7 @@ export const WindowSwitcherModal: React.FC<WindowSwitcherModalProps> = ({
               onCreateNewWindow();
               onClose();
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl bg-amber-600 hover:bg-amber-500 text-white transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-[var(--nx-accent-fg)] transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>New Note</span>
@@ -89,7 +89,7 @@ export const WindowSwitcherModal: React.FC<WindowSwitcherModalProps> = ({
               const isActive = note.id === activeNoteId;
               const title =
                 note.title.trim() ||
-                (note.autoTitleNumber > 0 ? `INOTE ${note.autoTitleNumber}` : 'New Draft');
+                (note.autoTitleNumber > 0 ? `NeXus ${note.autoTitleNumber}` : 'New Draft');
 
               const snippet = getNotePreviewSnippet(note) || 'Blank note';
               const primaryType = getNotePrimaryType(note);
@@ -102,7 +102,9 @@ export const WindowSwitcherModal: React.FC<WindowSwitcherModalProps> = ({
                     onClose();
                   }}
                   className={`group cursor-pointer rounded-2xl overflow-hidden border transition-all duration-150 hover:-translate-y-1 flex flex-col h-64 shadow-lg ${
-                    isActive ? 'ring-2 ring-amber-400 border-amber-400' : 'border-white/15'
+                    isActive
+                      ? 'ring-2 ring-[var(--nx-border-active)] border-[var(--nx-border-active)]'
+                      : 'border-white/15'
                   }`}
                   style={{
                     backgroundColor: theme.bg,

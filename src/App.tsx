@@ -1,14 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   FileText,
+  HelpCircle,
   Layers,
   Lock,
+  Maximize2,
+  Moon,
+  PanelLeftOpen,
   PictureInPicture2,
   Pin,
   Search,
   Settings,
   StickyNote as StickyNoteIcon,
+  Sun,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   MAX_ROTATION_NUMBER,
@@ -38,7 +45,7 @@ import {
   isDocumentPiPSupported,
   openAlwaysOnTopPiPWindow,
 } from './lib/pipStickyWindow';
-import { NoteEditor } from './components/NoteEditor';
+import { NoteEditor, type NoteEditorHandle } from './components/NoteEditor';
 import { FloatingStickyWindow } from './components/FloatingStickyWindow';
 import { ExportModal } from './components/ExportModal';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
@@ -47,6 +54,48 @@ import { WindowSwitcherModal } from './components/WindowSwitcherModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
 import { HighlightedText } from './components/KeywordHighlightedInput';
 import { PinLockScreen } from './components/PinLockScreen';
+import { DesktopPopoutNote } from './components/DesktopPopoutNote';
+import { QuickCaptureWindow } from './components/QuickCaptureWindow';
+import { NeXusLogo } from './components/NeXusLogo';
+import { SplashScreen } from './components/SplashScreen';
+import { HelpAboutModal, type HelpAboutTab } from './components/HelpAboutModal';
+import {
+  checkLocalOllamaConnection,
+  getDesktopBridge,
+  getPopoutStickyNoteIdFromHash,
+  isQuickCaptureWindowHash,
+} from './lib/desktopBridge';
+import {
+  buildGlobalShortcutPayload,
+  matchAppShortcutEvent,
+  type GlobalShortcutRegistrationResult,
+} from './lib/shortcuts';
+import {
+  loadStickyWindowsState,
+  markStickyWindowClosed,
+  removeStickyWindowState,
+  transparencyToOpacity,
+  upsertStickyWindowState,
+  type StickyWindowsStateMap,
+} from './lib/stickyWindows';
+import {
+  getAutoLockDurationMs,
+  isAnyAppLockEnabled,
+  isBiometricUnlockEffective,
+  isInactivityExpired,
+  isPinLockEffective,
+  markAppLocked,
+  markAppUnlocked,
+  purgeLegacyWebAuthnPasskeyData,
+  recordUserActivity,
+  shouldStartLockedOnLaunch,
+} from './lib/security';
+import {
+  applyUIThemeToDocument,
+  resolveUITheme,
+  type UIThemeFamilyId,
+  type UIThemeMode,
+} from './lib/uiThemes';
 
 type MobileView = 'list' | 'editor';
 
@@ -88,20 +137,29 @@ function buildInitialBootstrap(): InitialBootstrap {
 }
 
 export default function App() {
-  // === Security Gate (5-Digit PIN + Biometric Passkey — held strictly in memory) ===
-  const [isUnlocked, setIsUnlocked] = useState(false);
+  const desktopBridge = useMemo(() => getDesktopBridge(), []);
+  const popoutNoteId = useMemo(() => getPopoutStickyNoteIdFromHash(), []);
+  const isQuickCaptureStandalone = useMemo(() => isQuickCaptureWindowHash(), []);
+  const isUtilityWindow = Boolean(popoutNoteId || isQuickCaptureStandalone);
 
   const initialRef = useRef<InitialBootstrap | null>(null);
   if (!initialRef.current) {
     initialRef.current = buildInitialBootstrap();
   }
 
+  // === Security Gate (Off by default; requires native local biometric or PIN when enabled) ===
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
+    purgeLegacyWebAuthnPasskeyData();
+    return !shouldStartLockedOnLaunch(initialRef.current!.settings);
+  });
+  const lastActivityRef = useRef<number>(Date.now());
+
   // === Core Persistent State (Local-first, zero login required) ===
   const [settings, setSettings] = useState<UserSettings>(() => initialRef.current!.settings);
   const [notes, setNotes] = useState<StickyNote[]>(() => initialRef.current!.notes);
   const [draftNote, setDraftNote] = useState<StickyNote | null>(() => initialRef.current!.draft);
 
-  // === Multi-Window & Navigation State ===
+  // === Multi-Window, Sticky Mode 2.0, & Navigation State ===
   const [openWindowIds, setOpenWindowIds] = useState<string[]>(
     () => initialRef.current!.openWindowIds
   );
@@ -110,18 +168,36 @@ export default function App() {
   );
 
   const [windowRects, setWindowRects] = useState<Record<string, FloatingWindowRect>>({});
+  const [stickyStates, setStickyStates] = useState<StickyWindowsStateMap>(() =>
+    loadStickyWindowsState()
+  );
+  const [notePageMap, setNotePageMap] = useState<Record<string, number>>({});
   const zCounterRef = useRef<number>(10);
+  const editorActionRef = useRef<NoteEditorHandle | null>(null);
+  const noteHistoryRef = useRef<Array<{ noteId: string; pageIndex: number }>>([]);
+  const startupStickyRestoredRef = useRef<boolean>(false);
 
-  // === UI Chrome & Modals ===
+  // === UI Chrome, Focus Mode, Quick Capture, & Modals ===
+  const [showSplash, setShowSplash] = useState<boolean>(() => !isUtilityWindow);
+  const [sidebarVisible, setSidebarVisible] = useState<boolean>(true);
+  const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [showQuickCaptureModal, setShowQuickCaptureModal] = useState<boolean>(false);
+  const [globalShortcutStatuses, setGlobalShortcutStatuses] = useState<
+    Record<string, GlobalShortcutRegistrationResult>
+  >({});
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileView, setMobileView] = useState<MobileView>(() => initialRef.current!.mobileView);
   const [settingsModalTab, setSettingsModalTab] = useState<SettingsTab | null>(null);
+  const [helpAboutTab, setHelpAboutTab] = useState<HelpAboutTab | null>(null);
   const [exportNote, setExportNote] = useState<StickyNote | null>(null);
   const [showWindowSwitcher, setShowWindowSwitcher] = useState(false);
   const [showRotationModal, setShowRotationModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const supportsDocPiP = useMemo(() => isDocumentPiPSupported(), []);
+  const supportsDocPiP = useMemo(
+    () => Boolean(desktopBridge) || isDocumentPiPSupported(),
+    [desktopBridge]
+  );
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -138,18 +214,184 @@ export default function App() {
     }, 2800);
   }, []);
 
-  // Persist locally immediately
+  // Persist locally immediately & broadcast to open Sticky / Quick Capture windows
+  const skipNextBroadcastRef = useRef(false);
   useEffect(() => {
+    if (isUtilityWindow) return;
     saveLocalNotes(notes);
-  }, [notes]);
+    if (skipNextBroadcastRef.current) {
+      skipNextBroadcastRef.current = false;
+      return;
+    }
+    void desktopBridge?.broadcastNotesUpdated?.({ source: 'main' });
+  }, [notes, desktopBridge, isUtilityWindow]);
 
   useEffect(() => {
+    if (isUtilityWindow) return;
     saveLocalSettings(settings);
-  }, [settings]);
+    void desktopBridge?.broadcastNotesUpdated?.({ source: 'settings' });
+  }, [settings, desktopBridge, isUtilityWindow]);
+
+  // Apply selected Light/Dark UI theme tokens to document root
+  useEffect(() => {
+    applyUIThemeToDocument(resolveUITheme(settings.uiTheme, settings.uiMode));
+  }, [settings.uiTheme, settings.uiMode]);
 
   useEffect(() => {
+    if (isUtilityWindow) return;
     saveOpenWindowIds(openWindowIds);
-  }, [openWindowIds]);
+  }, [openWindowIds, isUtilityWindow]);
+
+  // Keep native Electron main window synced with Sticky Always-on-Top setting
+  useEffect(() => {
+    if (!desktopBridge || isUtilityWindow) return;
+    void desktopBridge.setMainAlwaysOnTop(settings.stickyAlwaysOnTop);
+  }, [desktopBridge, isUtilityWindow, settings.stickyAlwaysOnTop]);
+
+  // Sync OS-level global shortcuts with Electron main process (only explicitly global shortcuts!)
+  useEffect(() => {
+    if (!desktopBridge || isUtilityWindow) return;
+    const payload = buildGlobalShortcutPayload(settings).map(({ id, accelerator }) => ({
+      id,
+      accelerator,
+    }));
+    let cancelled = false;
+    void desktopBridge.syncGlobalShortcuts(payload).then((results) => {
+      if (cancelled) return;
+      const map: Record<string, GlobalShortcutRegistrationResult> = {};
+      for (const item of results) {
+        map[item.id] = item;
+      }
+      setGlobalShortcutStatuses(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    desktopBridge,
+    isUtilityWindow,
+    settings.globalShortcutsEnabled,
+    settings.quickCaptureEnabled,
+    settings.shortcutOverrides,
+  ]);
+
+  // Live cross-window sync with Sticky Mode 2.0 windows and Quick Capture
+  useEffect(() => {
+    if (isUtilityWindow) return;
+    const reloadFromDisk = () => {
+      skipNextBroadcastRef.current = true;
+      setNotes(loadLocalNotes());
+      setSettings(loadLocalSettings());
+      setStickyStates(loadStickyWindowsState());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (
+        e.key === 'inotes_saved_notes_v1' ||
+        e.key === 'inotes_user_settings_v1' ||
+        e.key === 'nexus_sticky_windows_state_v1'
+      ) {
+        reloadFromDisk();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    const unsubNotes = desktopBridge?.onNotesUpdated?.(() => {
+      reloadFromDisk();
+    });
+
+    const unsubBounds = desktopBridge?.onStickyBoundsChanged?.((payload) => {
+      const updated = upsertStickyWindowState(payload.noteId, {
+        x: payload.x,
+        y: payload.y,
+        width: payload.width,
+        height: payload.height,
+        isOpen: true,
+      });
+      setStickyStates((prev) => ({ ...prev, [payload.noteId]: updated }));
+    });
+
+    const unsubState = desktopBridge?.onStickyStateChanged?.((payload) => {
+      const updated = upsertStickyWindowState(payload.noteId, {
+        minimized: payload.minimized,
+      });
+      setStickyStates((prev) => ({ ...prev, [payload.noteId]: updated }));
+    });
+
+    const unsubClosed = desktopBridge?.onStickyWindowClosed?.((payload) => {
+      markStickyWindowClosed(payload.noteId);
+      setStickyStates(loadStickyWindowsState());
+    });
+
+    const unsubFocusNote = desktopBridge?.onFocusNote?.((payload) => {
+      reloadFromDisk();
+      setFocusMode(false);
+      setSidebarVisible(true);
+      setSettings((prev) => (prev.stickyAlwaysOnTop ? { ...prev, stickyAlwaysOnTop: false } : prev));
+      setActiveNoteId(payload.noteId);
+      setNotePageMap((prev) => ({ ...prev, [payload.noteId]: payload.pageIndex }));
+      setOpenWindowIds((prev) => (prev.includes(payload.noteId) ? prev : [...prev, payload.noteId]));
+      setMobileView('editor');
+      requestAnimationFrame(() => {
+        editorActionRef.current?.setPageIndex(payload.pageIndex);
+        if (typeof payload.cursorOffset === 'number') {
+          editorActionRef.current?.restoreCursorOffset(payload.cursorOffset);
+        }
+      });
+    });
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      unsubNotes?.();
+      unsubBounds?.();
+      unsubState?.();
+      unsubClosed?.();
+      unsubFocusNote?.();
+    };
+  }, [desktopBridge, isUtilityWindow]);
+
+  // Restore previously open Sticky Mode 2.0 windows at startup when enabled
+  useEffect(() => {
+    if (!desktopBridge || isUtilityWindow || !isUnlocked) return;
+    if (startupStickyRestoredRef.current) return;
+    startupStickyRestoredRef.current = true;
+
+    if (!settings.restoreStickyNotesAtStartup) return;
+    const savedStates = loadStickyWindowsState();
+    const openEntries = Object.values(savedStates).filter((entry) => entry.isOpen);
+    if (openEntries.length === 0) return;
+
+    const currentNotes = loadLocalNotes();
+    for (const entry of openEntries) {
+      const targetNote = currentNotes.find((n) => n.id === entry.noteId);
+      if (!targetNote) {
+        removeStickyWindowState(entry.noteId);
+        continue;
+      }
+      const paperTheme = PAPER_THEMES[targetNote.paperColor] || PAPER_THEMES.butter;
+      const title =
+        targetNote.title.trim() ||
+        (targetNote.autoTitleNumber > 0 ? `NeXus ${targetNote.autoTitleNumber}` : 'NeXus Note');
+      void desktopBridge.openStickyWindow({
+        noteId: targetNote.id,
+        title,
+        backgroundColor: paperTheme.bg,
+        x: settings.stickyRememberPositions ? entry.x : undefined,
+        y: settings.stickyRememberPositions ? entry.y : undefined,
+        width: settings.stickyRememberPositions ? entry.width : 380,
+        height: settings.stickyRememberPositions ? entry.height : 420,
+        alwaysOnTop: entry.alwaysOnTop,
+        opacity: transparencyToOpacity(entry.transparency),
+        pageIndex: entry.pageIndex,
+        minimized: entry.minimized,
+      });
+    }
+  }, [
+    desktopBridge,
+    isUtilityWindow,
+    isUnlocked,
+    settings.restoreStickyNotesAtStartup,
+    settings.stickyRememberPositions,
+  ]);
 
   const ensureWindowRect = useCallback((noteId: string) => {
     setWindowRects((prev) => {
@@ -190,20 +432,24 @@ export default function App() {
     return notes.find((n) => n.id === activeNoteId) || draftNote || notes[0] || null;
   }, [draftNote, notes, activeNoteId]);
 
+  const appLockEnabled = isAnyAppLockEnabled(settings);
+  const biometricLockActive = isBiometricUnlockEffective(settings);
+  const pinLockActive = isPinLockEffective(settings);
+
   useEffect(() => {
-    if (!isUnlocked) {
-      document.title = 'INotes — Locked';
+    if (!isUnlocked && appLockEnabled) {
+      document.title = 'NeXus — Locked';
       return;
     }
     if (!activeNote) {
-      document.title = 'INotes — Sticky Note Notepad';
+      document.title = 'NeXus — Sticky Note Workspace';
       return;
     }
     const t =
       activeNote.title.trim() ||
-      (activeNote.autoTitleNumber > 0 ? `INOTE ${activeNote.autoTitleNumber}` : 'New Note');
-    document.title = `${t} — INotes`;
-  }, [activeNote, isUnlocked]);
+      (activeNote.autoTitleNumber > 0 ? `NeXus ${activeNote.autoTitleNumber}` : 'New Note');
+    document.title = `${t} — NeXus`;
+  }, [activeNote, isUnlocked, appLockEnabled]);
 
   // Sorted & Filtered Notes List across all pages
   const sortedFilteredNotes = useMemo(() => {
@@ -273,15 +519,77 @@ export default function App() {
     setSettings((prev) => updater(prev));
   }, []);
 
+  // Apply UI theme & synchronize the workspace (desk + default paper + active note paper) while remaining customizable
+  const handleApplyUITheme = useCallback(
+    (family: UIThemeFamilyId, mode: UIThemeMode) => {
+      const tokens = resolveUITheme(family, mode);
+      applyUIThemeToDocument(tokens);
+      setSettings((prev) => ({
+        ...prev,
+        uiTheme: family,
+        uiMode: mode,
+        defaultPaperColor: tokens.matchedPaperColor,
+      }));
+      if (activeNote) {
+        if (draftNote && draftNote.id === activeNote.id) {
+          setDraftNote((prev) =>
+            prev ? { ...prev, paperColor: tokens.matchedPaperColor } : prev
+          );
+        } else {
+          setNotes((prev) =>
+            prev.map((n) =>
+              n.id === activeNote.id
+                ? { ...n, paperColor: tokens.matchedPaperColor, updatedAtMs: Date.now() }
+                : n
+            )
+          );
+        }
+      }
+      showToast(`Theme: ${tokens.name} (${tokens.modeLabel})`);
+    },
+    [activeNote, draftNote, showToast]
+  );
+
   const handleSelectNote = useCallback(
-    (noteId: string) => {
+    (noteId: string, pageIndex?: number) => {
+      if (activeNoteId && activeNoteId !== noteId) {
+        const prevPage = editorActionRef.current?.getPageIndex() ?? notePageMap[activeNoteId] ?? 0;
+        noteHistoryRef.current = [
+          ...noteHistoryRef.current.slice(-29),
+          { noteId: activeNoteId, pageIndex: prevPage },
+        ];
+      }
       setActiveNoteId(noteId);
+      if (typeof pageIndex === 'number') {
+        setNotePageMap((prev) => ({ ...prev, [noteId]: pageIndex }));
+      }
       setOpenWindowIds((prev) => (prev.includes(noteId) ? prev : [...prev, noteId]));
       ensureWindowRect(noteId);
       setMobileView('editor');
     },
-    [ensureWindowRect]
+    [activeNoteId, notePageMap, ensureWindowRect]
   );
+
+  const handleNavigateHistoryBack = useCallback(() => {
+    const stack = noteHistoryRef.current;
+    while (stack.length > 0) {
+      const prevEntry = stack.pop()!;
+      if (notes.some((n) => n.id === prevEntry.noteId)) {
+        setActiveNoteId(prevEntry.noteId);
+        setNotePageMap((prev) => ({ ...prev, [prevEntry.noteId]: prevEntry.pageIndex }));
+        setMobileView('editor');
+        requestAnimationFrame(() => {
+          editorActionRef.current?.setPageIndex(prevEntry.pageIndex);
+        });
+        return;
+      }
+    }
+    if (mobileView === 'editor') {
+      setMobileView('list');
+    } else {
+      showToast('No earlier note in navigation history.');
+    }
+  }, [notes, mobileView, showToast]);
 
   const handleCreateNewNote = useCallback(
     (noteType?: NoteType) => {
@@ -340,7 +648,7 @@ export default function App() {
           return;
         }
 
-        // Untitled note -> strictly ascending INOTE 1..1000
+        // Untitled note -> strictly ascending NeXus 1..1000
         if (settings.nextUntitledNumber > MAX_ROTATION_NUMBER) {
           setDraftNote(updatedCandidate);
           setShowRotationModal(true);
@@ -350,7 +658,7 @@ export default function App() {
         const assignedNumber = settings.nextUntitledNumber;
         const promoted: StickyNote = {
           ...updatedCandidate,
-          title: `INOTE ${assignedNumber}`,
+          title: `NeXus ${assignedNumber}`,
           isAutoTitle: true,
           autoTitleNumber: assignedNumber,
           isDraft: false,
@@ -378,13 +686,13 @@ export default function App() {
         if (finalNote.autoTitleNumber > 0) {
           finalNote = {
             ...finalNote,
-            title: `INOTE ${finalNote.autoTitleNumber}`,
+            title: `NeXus ${finalNote.autoTitleNumber}`,
           };
         } else if (settings.nextUntitledNumber <= MAX_ROTATION_NUMBER) {
           const assigned = settings.nextUntitledNumber;
           finalNote = {
             ...finalNote,
-            title: `INOTE ${assigned}`,
+            title: `NeXus ${assigned}`,
             autoTitleNumber: assigned,
           };
           shouldAdvanceCounterTo = assigned + 1;
@@ -524,7 +832,7 @@ export default function App() {
     if (draftNote && !isNoteBlank(draftNote)) {
       const promoted: StickyNote = {
         ...draftNote,
-        title: 'INOTE 1',
+        title: 'NeXus 1',
         isAutoTitle: true,
         autoTitleNumber: 1,
         isDraft: false,
@@ -549,7 +857,7 @@ export default function App() {
 
     setShowRotationModal(false);
     showToast(
-      `Reset labeling to INOTE 1${deleteIds.length > 0 ? ` and deleted ${deleteIds.length} numbered notes` : ''}.`
+      `Reset labeling to NeXus 1${deleteIds.length > 0 ? ` and deleted ${deleteIds.length} numbered notes` : ''}.`
     );
   }, [notes, draftNote, activeNoteId, showToast]);
 
@@ -575,8 +883,54 @@ export default function App() {
   );
 
   const handlePopOutPiP = useCallback(
-    async (note: StickyNote) => {
+    async (note: StickyNote, explicitPageIndex?: number) => {
       try {
+        const currentPageIndex =
+          typeof explicitPageIndex === 'number'
+            ? explicitPageIndex
+            : editorActionRef.current?.getPageIndex() ?? notePageMap[note.id] ?? 0;
+
+        if (desktopBridge) {
+          if (note.isDraft && isNoteBlank(note)) {
+            showToast('Type a title or note text first to open it in Sticky Mode.');
+            return;
+          }
+          const title =
+            note.title.trim() ||
+            (note.autoTitleNumber > 0 ? `NeXus ${note.autoTitleNumber}` : 'NeXus Note');
+          const paperTheme = PAPER_THEMES[note.paperColor] || PAPER_THEMES.butter;
+          const saved = loadStickyWindowsState()[note.id];
+          const persisted = upsertStickyWindowState(
+            note.id,
+            {
+              pageIndex: currentPageIndex,
+              isOpen: true,
+              minimized: false,
+            },
+            settings
+          );
+          setStickyStates((prev) => ({ ...prev, [note.id]: persisted }));
+
+          const opened = await desktopBridge.openStickyWindow({
+            noteId: note.id,
+            title,
+            backgroundColor: paperTheme.bg,
+            x: settings.stickyRememberPositions ? saved?.x : undefined,
+            y: settings.stickyRememberPositions ? saved?.y : undefined,
+            width: settings.stickyRememberPositions ? persisted.width : 380,
+            height: settings.stickyRememberPositions ? persisted.height : 420,
+            alwaysOnTop: persisted.alwaysOnTop,
+            opacity: transparencyToOpacity(persisted.transparency),
+            pageIndex: currentPageIndex,
+          });
+          if (opened) {
+            showToast(`Opened "${title}" in Sticky Mode (Alt+Drag to move, Ctrl+Alt+S to return).`);
+          } else {
+            showToast('Could not open Sticky Mode window.');
+          }
+          return;
+        }
+
         const opened = await openAlwaysOnTopPiPWindow(
           note,
           settings,
@@ -590,29 +944,337 @@ export default function App() {
           }
         );
         if (opened) {
-          showToast(`Floating "${note.title || 'INote'}" above all apps.`);
+          showToast(`Floating "${note.title || 'NeXus Note'}" above all apps.`);
         } else {
-          showToast('Always-on-top pop-out requires a desktop Chromium browser.');
+          showToast('Always-on-top pop-out requires the Windows desktop app or a desktop Chromium browser.');
         }
       } catch {
-        showToast('Could not open Always-on-Top pop-out window.');
+        showToast('Could not open Sticky Mode window.');
       }
     },
-    [settings, handleUpdateNoteById, showToast]
+    [desktopBridge, settings, notePageMap, handleUpdateNoteById, showToast]
   );
 
+  const handleToggleStickyModeShortcut = useCallback(async () => {
+    if (desktopBridge && activeNote) {
+      const openIds = await desktopBridge.getOpenStickyIds();
+      if (openIds.includes(activeNote.id)) {
+        markStickyWindowClosed(activeNote.id);
+        await desktopBridge.closeStickyWindow(activeNote.id);
+        setStickyStates(loadStickyWindowsState());
+        showToast('Returned note to Normal Mode.');
+      } else {
+        await handlePopOutPiP(activeNote);
+      }
+      return;
+    }
+
+    updateSettings((prev) => ({
+      ...prev,
+      stickyAlwaysOnTop: !prev.stickyAlwaysOnTop,
+    }));
+  }, [desktopBridge, activeNote, handlePopOutPiP, updateSettings, showToast]);
+
+  const handleOpenQuickCapture = useCallback(() => {
+    if (!settings.quickCaptureEnabled) {
+      showToast('Quick Capture is disabled in Settings > Keyboard Shortcuts.');
+      return;
+    }
+    if (desktopBridge) {
+      void desktopBridge.openQuickCapture();
+    } else {
+      setShowQuickCaptureModal(true);
+    }
+  }, [desktopBridge, settings.quickCaptureEnabled, showToast]);
+
+  const handleUnlocked = useCallback(() => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    markAppUnlocked(now);
+    setIsUnlocked(true);
+  }, []);
+
   const handleLockApp = useCallback(() => {
+    if (!isAnyAppLockEnabled(settings)) {
+      setSettingsModalTab('general');
+      showToast('Enable Biometric Unlock or a 5-digit PIN in Settings to lock NeXus.');
+      return;
+    }
+    markAppLocked();
     closeAllPiPWindows();
+    if (desktopBridge) {
+      void desktopBridge.closeAllStickyWindows();
+    }
     setSettingsModalTab(null);
+    setHelpAboutTab(null);
     setExportNote(null);
     setShowWindowSwitcher(false);
     setShowRotationModal(false);
     setIsUnlocked(false);
+  }, [desktopBridge, settings, showToast]);
+
+  // Lock automatically after configured inactivity period & on backgrounding when set to "Immediately"
+  useEffect(() => {
+    if (popoutNoteId || !appLockEnabled || !isUnlocked) return;
+
+    const thresholdMs = getAutoLockDurationMs(settings.autoLockDelay || '5');
+    if (thresholdMs === null) return;
+
+    let lastRecordedMs = Date.now();
+    lastActivityRef.current = lastRecordedMs;
+    recordUserActivity(lastRecordedMs);
+
+    const onActivity = () => {
+      const now = Date.now();
+      lastActivityRef.current = now;
+      if (now - lastRecordedMs >= 4000) {
+        lastRecordedMs = now;
+        recordUserActivity(now);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (thresholdMs === 0) {
+          handleLockApp();
+        }
+        return;
+      }
+      if (isInactivityExpired(settings.autoLockDelay || '5', lastActivityRef.current, Date.now())) {
+        handleLockApp();
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'wheel',
+      'input',
+    ];
+    events.forEach((evt) => window.addEventListener(evt, onActivity, { passive: true }));
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const intervalId =
+      thresholdMs > 0
+        ? window.setInterval(() => {
+            if (
+              isInactivityExpired(
+                settings.autoLockDelay || '5',
+                lastActivityRef.current,
+                Date.now()
+              )
+            ) {
+              handleLockApp();
+            }
+          }, 5000)
+        : null;
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, onActivity));
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
+  }, [popoutNoteId, appLockEnabled, isUnlocked, settings.autoLockDelay, handleLockApp]);
+
+  // Lock when application closes (when enabled in Settings)
+  useEffect(() => {
+    if (popoutNoteId || !appLockEnabled || settings.lockOnClose === false) return;
+
+    const onClosing = () => {
+      markAppLocked();
+    };
+
+    window.addEventListener('beforeunload', onClosing);
+    window.addEventListener('pagehide', onClosing);
+    return () => {
+      window.removeEventListener('beforeunload', onClosing);
+      window.removeEventListener('pagehide', onClosing);
+    };
+  }, [popoutNoteId, appLockEnabled, settings.lockOnClose]);
+
+  const handleReturnHome = useCallback(() => {
+    setFocusMode(false);
+    setSidebarVisible(true);
+    setSettingsModalTab(null);
+    setHelpAboutTab(null);
+    setExportNote(null);
+    setShowWindowSwitcher(false);
+    setShowRotationModal(false);
+    setShowQuickCaptureModal(false);
+    setSearchQuery('');
+    setMobileView('list');
   }, []);
 
-  // Gate all saved notes behind initial 5-digit PIN setup / unlock & biometric passkey
-  if (!isUnlocked) {
-    return <PinLockScreen onUnlocked={() => setIsUnlocked(true)} />;
+  // === Dedicated NeXus Keyboard Shortcut System (Centralized, Editor-Safe) ===
+  useEffect(() => {
+    if (isUtilityWindow || (!isUnlocked && appLockEnabled)) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isRecording = document.body.dataset.nexusRecordingShortcut === 'true';
+      if (isRecording) return;
+
+      const matched = matchAppShortcutEvent(e, settings, {
+        isRecordingShortcut: isRecording,
+        includeGlobalFallback: !desktopBridge,
+      });
+      if (!matched) return;
+
+      switch (matched.id) {
+        case 'newNote':
+          e.preventDefault();
+          handleCreateNewNote();
+          break;
+        case 'toggleStickyMode':
+          e.preventDefault();
+          void handleToggleStickyModeShortcut();
+          break;
+        case 'togglePinSticky':
+          e.preventDefault();
+          if (activeNote) {
+            if (settings.stickyAlwaysOnTop) {
+              setWindowRects((prev) => {
+                const cur = prev[activeNote.id];
+                if (!cur) return prev;
+                return {
+                  ...prev,
+                  [activeNote.id]: { ...cur, pinnedOnTop: !cur.pinnedOnTop },
+                };
+              });
+              showToast('Toggled sticky note pin state.');
+            } else {
+              handleUpdateNoteById(activeNote.id, (prev) => ({ ...prev, pinned: !prev.pinned }));
+              showToast(activeNote.pinned ? 'Note unpinned.' : 'Note pinned to top.');
+            }
+          }
+          break;
+        case 'focusMainWindow':
+          e.preventDefault();
+          if (desktopBridge) void desktopBridge.focusMainWindow();
+          else window.focus();
+          break;
+        case 'toggleFocusMode':
+          e.preventDefault();
+          setFocusMode((v) => {
+            const next = !v;
+            showToast(next ? 'Focus Mode enabled (Ctrl+Alt+F to exit).' : 'Focus Mode off.');
+            return next;
+          });
+          break;
+        case 'closeStickyWindow':
+          e.preventDefault();
+          if (activeNote && settings.stickyAlwaysOnTop) {
+            handleCloseWindow(activeNote.id);
+            showToast('Sticky window closed (note remains in your library).');
+          } else if (desktopBridge && activeNote) {
+            markStickyWindowClosed(activeNote.id);
+            void desktopBridge.closeStickyWindow(activeNote.id);
+            setStickyStates(loadStickyWindowsState());
+          }
+          break;
+        case 'nextPage':
+          e.preventDefault();
+          editorActionRef.current?.nextPage();
+          break;
+        case 'prevPage':
+          e.preventDefault();
+          editorActionRef.current?.prevPage();
+          break;
+        case 'firstPage':
+          e.preventDefault();
+          editorActionRef.current?.firstPage();
+          break;
+        case 'lastPage':
+          e.preventDefault();
+          editorActionRef.current?.lastPage();
+          break;
+        case 'addPage':
+          e.preventDefault();
+          editorActionRef.current?.addPage();
+          break;
+        case 'aiInsertTrigger':
+          e.preventDefault();
+          editorActionRef.current?.insertSlashTrigger();
+          break;
+        case 'aiExecuteCommand':
+          e.preventDefault();
+          editorActionRef.current?.executeSlashCommand();
+          break;
+        case 'aiConnectionStatus':
+          e.preventDefault();
+          void checkLocalOllamaConnection().then((status) => showToast(status.message));
+          break;
+        case 'openSettings':
+          e.preventDefault();
+          setSettingsModalTab((cur) => (cur ? null : 'general'));
+          break;
+        case 'openHelp':
+          e.preventDefault();
+          setHelpAboutTab((cur) => (cur ? null : 'help'));
+          break;
+        case 'toggleSidebar':
+          e.preventDefault();
+          setFocusMode(false);
+          setSidebarVisible((v) => !v);
+          break;
+        case 'openThemeEditor':
+          e.preventDefault();
+          setSettingsModalTab('general');
+          showToast('Theme Editor opened in Settings.');
+          break;
+        case 'navigateBack':
+          e.preventDefault();
+          handleNavigateHistoryBack();
+          break;
+        case 'globalQuickCapture':
+          e.preventDefault();
+          handleOpenQuickCapture();
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isUtilityWindow,
+    isUnlocked,
+    appLockEnabled,
+    settings,
+    desktopBridge,
+    activeNote,
+    handleCreateNewNote,
+    handleToggleStickyModeShortcut,
+    handleUpdateNoteById,
+    handleCloseWindow,
+    handleNavigateHistoryBack,
+    handleOpenQuickCapture,
+    showToast,
+  ]);
+
+  // Dedicated Global Quick Capture floating window (Electron desktop)
+  if (isQuickCaptureStandalone) {
+    return <QuickCaptureWindow standalone />;
+  }
+
+  // Dedicated frameless native sticky note pop-out window (Electron desktop)
+  if (popoutNoteId) {
+    return <DesktopPopoutNote noteId={popoutNoteId} />;
+  }
+
+  // Prevent access to notes & application content while locked
+  if (!isUnlocked && appLockEnabled) {
+    return (
+      <>
+        {showSplash && <SplashScreen onComplete={() => setShowSplash(false)} />}
+        <PinLockScreen
+          biometricEnabled={biometricLockActive}
+          pinEnabled={pinLockActive}
+          onUnlocked={handleUnlocked}
+        />
+      </>
+    );
   }
 
   const formatShortDate = (ms: number) => {
@@ -637,102 +1299,193 @@ export default function App() {
   };
 
   return (
-    <div className="h-dvh w-screen overflow-hidden bg-[#F6F6F4] text-neutral-900 flex flex-col">
-      {/* === TOP BAR (Clean 3-Zone Contract — No Login, No Duplicate New Note Button) === */}
-      <header className="pt-safe shrink-0 bg-white/90 backdrop-blur-md border-b border-neutral-200/80 z-30">
+    <div className="h-dvh w-screen overflow-hidden bg-[var(--nx-bg)] text-[var(--nx-text)] flex flex-col transition-colors">
+      {showSplash && <SplashScreen onComplete={() => setShowSplash(false)} />}
+
+      {/* === TOP BAR (Hidden in Focus Mode) === */}
+      {!focusMode && (
+      <header className="pt-safe shrink-0 bg-[var(--nx-surface)] border-b border-[var(--nx-border)] z-30 transition-colors">
         <div className="h-14 px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
-        {/* Zone 1: Brand Wordmark */}
-        <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-          <span className="w-7 h-7 rounded-lg bg-amber-400 text-neutral-900 flex items-center justify-center shadow-xs">
-            <StickyNoteIcon className="w-4 h-4 stroke-[2.2]" />
-          </span>
-          <span className="font-display text-lg font-bold tracking-tight text-neutral-900 whitespace-nowrap shrink-0">
-            INotes
-          </span>
+        {/* Zone 1: Clickable Official NeXus Brand Wordmark + Optional Sidebar Restore / Back */}
+        <div className="flex items-center gap-2 shrink-0">
+          {!sidebarVisible && (
+            <button
+              type="button"
+              onClick={() => setSidebarVisible(true)}
+              title="Show sidebar (Ctrl+Alt+B)"
+              aria-label="Show sidebar"
+              className="hidden md:inline-flex items-center justify-center w-9 h-9 rounded-xl text-[var(--nx-text)] bg-[var(--nx-inactive)] hover:bg-[var(--nx-hover)] border border-[var(--nx-border)] transition-colors cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          )}
+          {mobileView === 'editor' && (
+            <button
+              type="button"
+              onClick={() => setMobileView('list')}
+              aria-label="Back to notes list"
+              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-xl text-[var(--nx-text)] bg-[var(--nx-inactive)] hover:bg-[var(--nx-hover)] border border-[var(--nx-border)] transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleReturnHome}
+            aria-label="NeXus Home"
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 rounded-xl py-1 pr-2 hover:bg-[var(--nx-hover)] transition-colors cursor-pointer"
+          >
+            <NeXusLogo size="sm" />
+            <span className="font-display text-lg font-bold tracking-tight text-[var(--nx-text)] whitespace-nowrap shrink-0">
+              NeXus
+            </span>
+          </button>
         </div>
 
         {/* Zone 2: Concise Single-Line Navigation Links */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-neutral-600">
+        <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-[var(--nx-text-inactive)]">
           <button
             type="button"
             onClick={() => setShowWindowSwitcher(true)}
-            className="hover:text-neutral-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hover:text-[var(--nx-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Windows ({openWindowNotes.length})
           </button>
           <button
             type="button"
-            onClick={() =>
-              updateSettings((prev) => ({
-                ...prev,
-                stickyAlwaysOnTop: !prev.stickyAlwaysOnTop,
-              }))
-            }
+            onClick={() => void handleToggleStickyModeShortcut()}
+            title="Toggle Sticky Mode 2.0 (Ctrl+Alt+S)"
             className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               settings.stickyAlwaysOnTop
-                ? 'text-amber-700 font-semibold'
-                : 'hover:text-neutral-900'
+                ? 'text-[var(--nx-text-active)] font-semibold'
+                : 'hover:text-[var(--nx-text)]'
             }`}
           >
-            Sticky Mode: {settings.stickyAlwaysOnTop ? 'On' : 'Off'}
+            Sticky Mode{desktopBridge ? '' : `: ${settings.stickyAlwaysOnTop ? 'On' : 'Off'}`}
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenQuickCapture}
+            title="Open Quick Capture (Ctrl+Alt+Space)"
+            className="inline-flex items-center gap-1 hover:text-[var(--nx-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Zap className="w-3.5 h-3.5 text-[var(--nx-text-active)]" />
+            <span>Quick Capture</span>
           </button>
           <button
             type="button"
             onClick={() => setSettingsModalTab('general')}
-            className="hover:text-neutral-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hover:text-[var(--nx-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Settings
           </button>
-          <PWAInstallButton />
-        </nav>
-
-        {/* Zone 3: Single Lock Action */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="md:hidden">
-            <PWAInstallButton />
-          </div>
           <button
             type="button"
-            onClick={handleLockApp}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200/80 rounded-xl transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+            onClick={() => setHelpAboutTab('help')}
+            className="hover:text-[var(--nx-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Lock className="w-3.5 h-3.5" />
-            <span>Lock</span>
+            Help
           </button>
+          {!desktopBridge && <PWAInstallButton />}
+        </nav>
+
+        {/* Zone 3: Quick Light/Dark Toggle, Help (mobile) & Lock Action */}
+        <div className="flex items-center gap-2 shrink-0">
+          {!desktopBridge && (
+            <div className="md:hidden">
+              <PWAInstallButton />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              handleApplyUITheme(
+                settings.uiTheme || 'cobalt',
+                settings.uiMode === 'dark' ? 'light' : 'dark'
+              )
+            }
+            aria-label={
+              settings.uiMode === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'
+            }
+            title={
+              settings.uiMode === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'
+            }
+            className="inline-flex items-center justify-center w-10 h-10 rounded-xl text-[var(--nx-text-active)] bg-[var(--nx-inactive)] hover:bg-[var(--nx-hover)] border border-[var(--nx-border)] transition-colors shrink-0 cursor-pointer"
+          >
+            {settings.uiMode === 'dark' ? (
+              <Sun className="w-4 h-4" />
+            ) : (
+              <Moon className="w-4 h-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setHelpAboutTab('help')}
+            aria-label="Open NeXus Help Center"
+            title="Help & About NeXus"
+            className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl text-[var(--nx-text)] bg-[var(--nx-inactive)] hover:bg-[var(--nx-hover)] border border-[var(--nx-border)] transition-colors shrink-0"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+          {appLockEnabled && (
+            <button
+              type="button"
+              onClick={handleLockApp}
+              title="Lock NeXus Now"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-[var(--nx-text)] bg-[var(--nx-inactive)] hover:bg-[var(--nx-hover)] border border-[var(--nx-border)] rounded-xl transition-colors whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Lock</span>
+            </button>
+          )}
         </div>
         </div>
       </header>
+      )}
+
+      {/* Subtle floating Exit Focus Mode button */}
+      {focusMode && (
+        <button
+          type="button"
+          onClick={() => setFocusMode(false)}
+          className="fixed top-3 right-3 z-50 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--nx-surface)]/90 text-[var(--nx-text)] border border-[var(--nx-border)] shadow-lg text-xs font-medium opacity-70 hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+        >
+          <Maximize2 className="w-3.5 h-3.5 text-[var(--nx-text-active)]" />
+          <span>Exit Focus Mode</span>
+        </button>
+      )}
 
       {/* === MAIN WORKSPACE === */}
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
         {/* === LEFT SIDEBAR: SAVED NOTES LIST & SORTING === */}
+        {!focusMode && sidebarVisible && (
         <aside
-          className={`w-full md:w-[320px] lg:w-[340px] shrink-0 bg-white border-r border-neutral-200/80 flex flex-col min-h-0 ${
+          className={`w-full md:w-[320px] lg:w-[340px] shrink-0 bg-[var(--nx-surface)] border-r border-[var(--nx-border)] flex flex-col min-h-0 transition-colors ${
             mobileView === 'list' ? 'flex' : 'hidden md:flex'
           }`}
         >
-          <div className="p-3.5 border-b border-neutral-200/70 space-y-2.5 shrink-0">
+          <div className="p-3.5 border-b border-[var(--nx-border)] space-y-2.5 shrink-0">
             <div className="relative">
-              <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-[var(--nx-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search notes, pages, images..."
                 aria-label="Search notes"
-                className="w-full pl-9 pr-3 py-2 text-sm bg-neutral-100/80 border border-transparent focus:border-amber-500/60 focus:bg-white rounded-xl focus:outline-none transition-colors"
+                className="w-full pl-9 pr-3 py-2 text-sm text-[var(--nx-text)] placeholder:text-[var(--nx-text-muted)] bg-[var(--nx-inactive)] border border-[var(--nx-border)] focus:border-[var(--nx-border-active)] focus:bg-[var(--nx-surface)] rounded-xl focus:outline-none transition-colors"
               />
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center p-0.5 bg-neutral-100 rounded-lg border border-neutral-200/60">
+              <div className="inline-flex items-center p-0.5 bg-[var(--nx-inactive)] rounded-lg border border-[var(--nx-border)]">
                 <button
                   type="button"
                   onClick={() => updateSettings((prev) => ({ ...prev, sortBy: 'dateDesc' }))}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                     settings.sortBy === 'dateDesc'
-                      ? 'bg-white text-neutral-900 shadow-xs'
-                      : 'text-neutral-500 hover:text-neutral-800'
+                      ? 'bg-[var(--nx-accent)] text-[var(--nx-accent-fg)] shadow-xs'
+                      : 'text-[var(--nx-text-inactive)] hover:text-[var(--nx-text)]'
                   }`}
                 >
                   Newest
@@ -740,32 +1493,32 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => updateSettings((prev) => ({ ...prev, sortBy: 'titleAsc' }))}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                     settings.sortBy === 'titleAsc'
-                      ? 'bg-white text-neutral-900 shadow-xs'
-                      : 'text-neutral-500 hover:text-neutral-800'
+                      ? 'bg-[var(--nx-accent)] text-[var(--nx-accent-fg)] shadow-xs'
+                      : 'text-[var(--nx-text-inactive)] hover:text-[var(--nx-text)]'
                   }`}
                 >
                   Title A–Z
                 </button>
               </div>
 
-              <span className="text-xs text-neutral-400 font-mono tabular-nums">
+              <span className="text-xs text-[var(--nx-text-muted)] font-mono tabular-nums">
                 {notes.length} {notes.length === 1 ? 'note' : 'notes'}
               </span>
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-neutral-100 pb-20 md:pb-4">
+          <div className="flex-1 overflow-y-auto divide-y divide-[var(--nx-border)] pb-20 md:pb-4">
             {sortedFilteredNotes.length === 0 ? (
               <div className="px-6 py-12 text-center">
-                <p className="text-sm font-medium text-neutral-700">
+                <p className="text-sm font-medium text-[var(--nx-text)]">
                   {searchQuery ? 'No matching notes' : 'No saved notes yet'}
                 </p>
-                <p className="text-xs text-neutral-500 mt-1 leading-relaxed">
+                <p className="text-xs text-[var(--nx-text-inactive)] mt-1 leading-relaxed">
                   {searchQuery
                     ? 'Try a different keyword or clear the search.'
-                    : `Start typing on your sticky note — non-blank notes auto-save as INOTE ${Math.min(
+                    : `Start typing on your sticky note — non-blank notes auto-save as NeXus ${Math.min(
                         1000,
                         settings.nextUntitledNumber
                       )} when untitled.`}
@@ -786,8 +1539,10 @@ export default function App() {
                     key={note.id}
                     type="button"
                     onClick={() => handleSelectNote(note.id)}
-                    className={`w-full text-left px-4 py-3.5 transition-colors flex items-start gap-3 min-h-[68px] ${
-                      isSelected ? 'bg-amber-50/70' : 'hover:bg-neutral-50'
+                    className={`w-full text-left px-4 py-3.5 transition-colors flex items-start gap-3 min-h-[68px] border-l-3 cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--nx-active-soft)] border-l-[var(--nx-border-active)]'
+                        : 'bg-transparent border-l-transparent hover:bg-[var(--nx-hover)]'
                     }`}
                   >
                     <span
@@ -800,22 +1555,26 @@ export default function App() {
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-neutral-900 truncate">
+                        <span
+                          className={`text-sm font-semibold truncate ${
+                            isSelected ? 'text-[var(--nx-text-active)]' : 'text-[var(--nx-text)]'
+                          }`}
+                        >
                           {note.title}
                         </span>
-                        <div className="flex items-center gap-1.5 shrink-0 text-xs text-neutral-400 tabular-nums">
-                          {note.pinned && <Pin className="w-3 h-3 text-amber-600" />}
+                        <div className="flex items-center gap-1.5 shrink-0 text-xs text-[var(--nx-text-muted)] tabular-nums">
+                          {note.pinned && <Pin className="w-3 h-3 text-[var(--nx-text-active)]" />}
                           <span>{formatShortDate(note.updatedAtMs)}</span>
                         </div>
                       </div>
 
                       {previewText && (
-                        <p className="text-xs text-neutral-600 truncate mt-1">
+                        <p className="text-xs text-[var(--nx-text-inactive)] truncate mt-1">
                           <HighlightedText text={previewText} rules={rules} />
                         </p>
                       )}
 
-                      <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-neutral-400 tabular-nums">
+                      <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--nx-text-muted)] tabular-nums">
                         <span>{noteTypeLabel(primaryType)}</span>
                         <span aria-hidden="true">·</span>
                         <span>
@@ -830,7 +1589,9 @@ export default function App() {
                         {settings.stickyAlwaysOnTop && isOpenWindow && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-amber-700 font-medium">Open window</span>
+                            <span className="text-[var(--nx-text-active)] font-medium">
+                              Open window
+                            </span>
                           </>
                         )}
                       </div>
@@ -841,10 +1602,11 @@ export default function App() {
             )}
           </div>
         </aside>
+        )}
 
         {/* === RIGHT MAIN AREA: REGULAR SHEET OR MULTI-WINDOW STICKY DESK === */}
         <main
-          className={`flex-1 min-w-0 min-h-0 flex flex-col relative overflow-hidden ${
+          className={`flex-1 min-w-0 min-h-0 flex flex-col relative overflow-hidden bg-[var(--nx-bg)] transition-colors ${
             mobileView === 'editor' ? 'flex' : 'hidden md:flex'
           }`}
         >
@@ -853,16 +1615,17 @@ export default function App() {
               <div className="hidden md:block flex-1 relative overflow-auto sticky-desk-grid">
                 {openWindowNotes.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center p-8 text-center">
-                    <h2 className="text-lg font-semibold text-neutral-800">
+                    <NeXusLogo size="lg" className="mb-4" />
+                    <h2 className="text-lg font-semibold text-[var(--nx-text)]">
                       Sticky Note Mode Active
                     </h2>
-                    <p className="text-sm text-neutral-500 max-w-md mt-1.5 leading-relaxed">
+                    <p className="text-sm text-[var(--nx-text-inactive)] max-w-md mt-1.5 leading-relaxed">
                       Select any saved note from the sidebar or start a new note to open it as an independent floating sticky window.
                     </p>
                     <button
                       type="button"
                       onClick={() => handleCreateNewNote()}
-                      className="mt-5 px-5 py-2.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl"
+                      className="mt-5 px-5 py-2.5 text-sm font-semibold text-[var(--nx-accent-fg)] bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] rounded-xl transition-colors cursor-pointer"
                     >
                       New Note
                     </button>
@@ -880,6 +1643,7 @@ export default function App() {
                       pinnedOnTop: false,
                       minimized: false,
                     };
+                    const persistedSticky = stickyStates[winNote.id];
                     return (
                       <FloatingStickyWindow
                         key={winNote.id}
@@ -888,6 +1652,11 @@ export default function App() {
                         settings={settings}
                         isFocused={activeNote?.id === winNote.id}
                         supportsDocPiP={supportsDocPiP}
+                        transparency={
+                          persistedSticky?.transparency ?? settings.stickyDefaultTransparency ?? 100
+                        }
+                        pageIndex={notePageMap[winNote.id] ?? persistedSticky?.pageIndex ?? 0}
+                        actionRef={editorActionRef}
                         onFocus={() => {
                           setActiveNoteId(winNote.id);
                           ensureWindowRect(winNote.id);
@@ -898,6 +1667,27 @@ export default function App() {
                             [winNote.id]: { ...(prev[winNote.id] || fallbackRect), ...patch },
                           }))
                         }
+                        onTransparencyChange={(pct) => {
+                          const updated = upsertStickyWindowState(
+                            winNote.id,
+                            { transparency: pct },
+                            settings
+                          );
+                          setStickyStates((prev) => ({ ...prev, [winNote.id]: updated }));
+                        }}
+                        onPageIndexChange={(idx) => {
+                          setNotePageMap((prev) => ({ ...prev, [winNote.id]: idx }));
+                          const updated = upsertStickyWindowState(
+                            winNote.id,
+                            { pageIndex: idx },
+                            settings
+                          );
+                          setStickyStates((prev) => ({ ...prev, [winNote.id]: updated }));
+                        }}
+                        onReturnToNormalMode={() => {
+                          setActiveNoteId(winNote.id);
+                          updateSettings((prev) => ({ ...prev, stickyAlwaysOnTop: false }));
+                        }}
                         onCloseWindow={() => handleCloseWindow(winNote.id)}
                         onPopOutPiP={() => void handlePopOutPiP(winNote)}
                         onUpdateNote={(updater) => handleUpdateNoteById(winNote.id, updater)}
@@ -920,31 +1710,31 @@ export default function App() {
               </div>
 
               {/* Desktop Bottom Open-Windows Dock */}
-              <div className="hidden md:flex items-center justify-between gap-3 px-4 py-2 bg-white/95 backdrop-blur-md border-t border-neutral-200/80 shrink-0 z-40">
+              <div className="hidden md:flex items-center justify-between gap-3 px-4 py-2 bg-[var(--nx-surface)] border-t border-[var(--nx-border)] shrink-0 z-40">
                 <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 py-0.5">
                   <button
                     type="button"
                     onClick={() => setShowWindowSwitcher(true)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-700 hover:bg-neutral-100 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--nx-text-inactive)] hover:text-[var(--nx-text)] hover:bg-[var(--nx-hover)] whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <Layers className="w-3.5 h-3.5 text-amber-600" />
+                    <Layers className="w-3.5 h-3.5 text-[var(--nx-text-active)]" />
                     <span>All Windows</span>
                   </button>
-                  <span className="h-4 w-px bg-neutral-200 mx-1 shrink-0" />
+                  <span className="h-4 w-px bg-[var(--nx-border)] mx-1 shrink-0" />
                   {openWindowNotes.map((wNote) => {
                     const p = PAPER_THEMES[wNote.paperColor] || PAPER_THEMES.butter;
                     const rect = windowRects[wNote.id];
                     const isFocused = activeNote?.id === wNote.id && !rect?.minimized;
                     const title =
                       wNote.title.trim() ||
-                      (wNote.autoTitleNumber > 0 ? `INOTE ${wNote.autoTitleNumber}` : 'New Draft');
+                      (wNote.autoTitleNumber > 0 ? `NeXus ${wNote.autoTitleNumber}` : 'New Draft');
                     return (
                       <div
                         key={wNote.id}
                         className={`inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-lg border text-xs transition-colors shrink-0 ${
                           isFocused
-                            ? 'bg-neutral-900 text-white border-neutral-900'
-                            : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100'
+                            ? 'bg-[var(--nx-accent)] text-[var(--nx-accent-fg)] border-[var(--nx-border-active)]'
+                            : 'bg-[var(--nx-inactive)] text-[var(--nx-text-inactive)] border-[var(--nx-border)] hover:bg-[var(--nx-hover)] hover:text-[var(--nx-text)]'
                         }`}
                       >
                         <button
@@ -953,7 +1743,7 @@ export default function App() {
                             setActiveNoteId(wNote.id);
                             ensureWindowRect(wNote.id);
                           }}
-                          className="inline-flex items-center gap-1.5 max-w-[140px]"
+                          className="inline-flex items-center gap-1.5 max-w-[140px] cursor-pointer"
                         >
                           <span
                             className="w-2.5 h-2.5 rounded-xs border shrink-0"
@@ -965,7 +1755,7 @@ export default function App() {
                           type="button"
                           onClick={() => handleCloseWindow(wNote.id)}
                           aria-label={`Close ${title}`}
-                          className="p-0.5 rounded hover:bg-white/20 opacity-70 hover:opacity-100"
+                          className="p-0.5 rounded hover:bg-white/20 opacity-75 hover:opacity-100 cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -978,7 +1768,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => void handlePopOutPiP(activeNote)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[var(--nx-active-soft)] text-[var(--nx-text-active)] border border-[var(--nx-border-active)] hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <PictureInPicture2 className="w-3.5 h-3.5" />
                     <span>Float Above All Apps</span>
@@ -1005,11 +1795,11 @@ export default function App() {
                   />
                 ) : (
                   <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-                    <p className="text-sm text-neutral-500">No note open.</p>
+                    <p className="text-sm text-[var(--nx-text-inactive)]">No note open.</p>
                     <button
                       type="button"
                       onClick={() => handleCreateNewNote()}
-                      className="mt-4 px-5 py-2.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl"
+                      className="mt-4 px-5 py-2.5 text-sm font-semibold text-[var(--nx-accent-fg)] bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] rounded-xl transition-colors"
                     >
                       New Note
                     </button>
@@ -1040,20 +1830,27 @@ export default function App() {
                     onOpenWindowSwitcher={() => setShowWindowSwitcher(true)}
                     onLockApp={handleLockApp}
                     onToast={showToast}
+                    onPopOutSticky={(n, pageIdx) => void handlePopOutPiP(n, pageIdx)}
+                    initialPageIndex={notePageMap[activeNote.id] ?? 0}
+                    onPageIndexChange={(idx) =>
+                      setNotePageMap((prev) => ({ ...prev, [activeNote.id]: idx }))
+                    }
+                    actionRef={editorActionRef}
                   />
                 </div>
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                  <h2 className="text-lg font-semibold text-neutral-800">
-                    Ready for your next note
+                  <NeXusLogo size="lg" className="mb-4" />
+                  <h2 className="text-lg font-semibold text-[var(--nx-text)]">
+                    Welcome to NeXus
                   </h2>
-                  <p className="text-sm text-neutral-500 mt-1 max-w-sm">
+                  <p className="text-sm text-[var(--nx-text-inactive)] mt-1 max-w-sm">
                     Create a multi-page sticky note with keyboard typing, finger or stylus handwriting, lists, to-dos, 3×10 tables, and image pages.
                   </p>
                   <button
                     type="button"
                     onClick={() => handleCreateNewNote()}
-                    className="mt-5 px-5 py-2.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl"
+                    className="mt-5 px-5 py-2.5 text-sm font-semibold text-[var(--nx-accent-fg)] bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] rounded-xl transition-colors cursor-pointer"
                   >
                     New Note
                   </button>
@@ -1067,13 +1864,15 @@ export default function App() {
       {/* === MOBILE THUMB-ZONE BOTTOM NAV BAR (Compact 56px + safe area) === */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 min-h-14 pb-safe bg-white/95 backdrop-blur-md border-t border-neutral-200 grid grid-cols-4 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 min-h-14 pb-safe bg-[var(--nx-surface)] border-t border-[var(--nx-border)] grid grid-cols-4 items-center"
       >
         <button
           type="button"
           onClick={() => setMobileView('list')}
           className={`flex flex-col items-center justify-center py-2 gap-0.5 ${
-            mobileView === 'list' ? 'text-amber-700 font-semibold' : 'text-neutral-500'
+            mobileView === 'list'
+              ? 'text-[var(--nx-text-active)] font-semibold'
+              : 'text-[var(--nx-text-inactive)]'
           }`}
         >
           <StickyNoteIcon className="w-5 h-5" />
@@ -1084,7 +1883,9 @@ export default function App() {
           type="button"
           onClick={() => setMobileView('editor')}
           className={`flex flex-col items-center justify-center py-2 gap-0.5 ${
-            mobileView === 'editor' ? 'text-amber-700 font-semibold' : 'text-neutral-500'
+            mobileView === 'editor'
+              ? 'text-[var(--nx-text-active)] font-semibold'
+              : 'text-[var(--nx-text-inactive)]'
           }`}
         >
           <FileText className="w-5 h-5" />
@@ -1094,7 +1895,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setShowWindowSwitcher(true)}
-          className="flex flex-col items-center justify-center py-2 gap-0.5 text-neutral-500"
+          className="flex flex-col items-center justify-center py-2 gap-0.5 text-[var(--nx-text-inactive)]"
         >
           <Layers className="w-5 h-5" />
           <span className="text-[10px]">Windows ({openWindowNotes.length})</span>
@@ -1103,7 +1904,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setSettingsModalTab('general')}
-          className="flex flex-col items-center justify-center py-2 gap-0.5 text-neutral-500"
+          className="flex flex-col items-center justify-center py-2 gap-0.5 text-[var(--nx-text-inactive)]"
         >
           <Settings className="w-5 h-5" />
           <span className="text-[10px]">Settings</span>
@@ -1115,17 +1916,46 @@ export default function App() {
         <SettingsModal
           initialTab={settingsModalTab}
           settings={settings}
+          notes={notes}
           activeNote={activeNote}
           numberedNotesCount={numberedNotes.length}
           supportsDocPiP={supportsDocPiP}
+          globalShortcutStatuses={globalShortcutStatuses}
           onUpdateSettings={updateSettings}
+          onApplyUITheme={handleApplyUITheme}
           onUpdateActiveNote={(updater) => {
             if (activeNote) handleUpdateNoteById(activeNote.id, updater);
           }}
           onOpenRotationManager={() => setShowRotationModal(true)}
+          onOpenAbout={() => {
+            setSettingsModalTab(null);
+            setHelpAboutTab('about');
+          }}
           onLockNow={handleLockApp}
           onToast={showToast}
           onClose={() => setSettingsModalTab(null)}
+        />
+      )}
+
+      {showQuickCaptureModal && (
+        <QuickCaptureWindow
+          activeNoteId={activeNote?.id ?? null}
+          onSaved={(savedId, savedPage) => {
+            setNotes(loadLocalNotes());
+            setSettings(loadLocalSettings());
+            setActiveNoteId(savedId);
+            setNotePageMap((prev) => ({ ...prev, [savedId]: savedPage }));
+            showToast('Captured to NeXus.');
+          }}
+          onClose={() => setShowQuickCaptureModal(false)}
+        />
+      )}
+
+      {helpAboutTab && (
+        <HelpAboutModal
+          initialTab={helpAboutTab}
+          onClose={() => setHelpAboutTab(null)}
+          onOpenSettings={() => setSettingsModalTab('general')}
         />
       )}
 
@@ -1167,7 +1997,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-18 md:bottom-6 right-4 sm:right-6 z-[130] px-4 py-2.5 rounded-xl bg-neutral-900 text-white text-xs font-medium shadow-lg"
+          className="fixed bottom-18 md:bottom-6 right-4 sm:right-6 z-[130] px-4 py-2.5 rounded-xl bg-[var(--nx-accent)] text-[var(--nx-accent-fg)] border border-[var(--nx-border-active)] text-xs font-medium shadow-lg"
         >
           {toastMessage}
         </div>

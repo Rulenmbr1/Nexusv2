@@ -15,6 +15,7 @@ import {
   Palette,
   PenTool,
   PencilLine,
+  PictureInPicture2,
   Pin,
   Plus,
   PlusCircle,
@@ -59,6 +60,20 @@ import { KeywordInlineInput, KeywordTextarea } from './KeywordHighlightedInput';
 import { ImageEditorModal } from './ImageEditorModal';
 import { HandwritingPad } from './HandwritingPad';
 
+export interface NoteEditorHandle {
+  getPageIndex: () => number;
+  setPageIndex: (index: number) => void;
+  nextPage: () => void;
+  prevPage: () => void;
+  firstPage: () => void;
+  lastPage: () => void;
+  addPage: () => void;
+  getCursorOffset: () => number | undefined;
+  restoreCursorOffset: (offset: number) => void;
+  insertSlashTrigger: () => void;
+  executeSlashCommand: () => void;
+}
+
 interface NoteEditorProps {
   note: StickyNote;
   settings: UserSettings;
@@ -72,7 +87,13 @@ interface NoteEditorProps {
   onOpenWindowSwitcher: () => void;
   onLockApp: () => void;
   onToast: (message: string) => void;
+  onPopOutSticky?: (note: StickyNote, pageIndex: number) => void;
   compact?: boolean;
+  /** Sticky Mode 2.0: hides all toolbars, page tabs, menus, and headers to show only the active note surface */
+  stickyFrameless?: boolean;
+  initialPageIndex?: number;
+  onPageIndexChange?: (pageIndex: number) => void;
+  actionRef?: React.MutableRefObject<NoteEditorHandle | null>;
 }
 
 export const NoteEditor: React.FC<NoteEditorProps> = ({
@@ -88,14 +109,33 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   onOpenWindowSwitcher,
   onLockApp,
   onToast,
+  onPopOutSticky,
   compact = false,
+  stickyFrameless = false,
+  initialPageIndex = 0,
+  onPageIndexChange,
+  actionRef,
 }) => {
   const theme = PAPER_THEMES[note.paperColor] || PAPER_THEMES.butter;
   const fontOpt = FONT_OPTIONS.find((f) => f.id === note.fontFamily) || FONT_OPTIONS[0];
   const sizeSpec = FONT_SIZE_MAP[note.fontSize] || FONT_SIZE_MAP.md;
   const effectiveRules = getEffectiveKeywordRules(note, settings);
 
-  const [activePageIndex, setActivePageIndex] = useState<number>(0);
+  const [activePageIndex, setActivePageIndexState] = useState<number>(() =>
+    Math.max(0, Math.min(initialPageIndex, Math.max(0, note.pages.length - 1)))
+  );
+  const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const setActivePageIndex = (next: number | ((prev: number) => number)) => {
+    setActivePageIndexState((prev) => {
+      const raw = typeof next === 'function' ? next(prev) : next;
+      const clamped = Math.max(0, Math.min(raw, Math.max(0, note.pages.length - 1)));
+      if (clamped !== prev) {
+        onPageIndexChange?.(clamped);
+      }
+      return clamped;
+    });
+  };
   const [showStyleDrawer, setShowStyleDrawer] = useState(false);
   const [showThreeDotMenu, setShowThreeDotMenu] = useState(false);
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
@@ -127,19 +167,34 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     }
   }, [note.id, note.title, note.isAutoTitle, note.isDraft]);
 
-  // Reset to page 0 when switching to a different note; clamp if pages were deleted
+  // Reset to initialPageIndex (or 0) when switching to a different note; clamp if pages were deleted
   useEffect(() => {
     if (prevNoteIdRef.current !== note.id) {
       prevNoteIdRef.current = note.id;
       titleFocusedRef.current = false;
       setLocalTitle(note.isAutoTitle && note.isDraft ? '' : note.title);
-      setActivePageIndex(0);
+      const clampedInitial = Math.max(
+        0,
+        Math.min(initialPageIndex, Math.max(0, note.pages.length - 1))
+      );
+      setActivePageIndexState(clampedInitial);
       setShowThreeDotMenu(false);
       setShowStyleDrawer(false);
     } else if (activePageIndex >= note.pages.length) {
-      setActivePageIndex(Math.max(0, note.pages.length - 1));
+      const clamped = Math.max(0, note.pages.length - 1);
+      setActivePageIndexState(clamped);
+      onPageIndexChange?.(clamped);
     }
-  }, [note.id, note.pages.length, activePageIndex, note.title, note.isAutoTitle, note.isDraft]);
+  }, [
+    note.id,
+    note.pages.length,
+    activePageIndex,
+    note.title,
+    note.isAutoTitle,
+    note.isDraft,
+    initialPageIndex,
+    onPageIndexChange,
+  ]);
 
   // Close three-dot menu on outside click
   useEffect(() => {
@@ -220,9 +275,130 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       ...prev,
       pages: [...prev.pages, newPage],
     }));
-    setActivePageIndex(nextIdx);
+    setActivePageIndexState(nextIdx);
+    onPageIndexChange?.(nextIdx);
     onToast(`Added Page ${nextIdx + 1}`);
   };
+
+  // Expose imperative navigation, cursor preservation, and slash-command trigger hooks
+  useEffect(() => {
+    if (!actionRef) return;
+    actionRef.current = {
+      getPageIndex: () => activePageIndex,
+      setPageIndex: (index: number) => {
+        const clamped = Math.max(0, Math.min(index, Math.max(0, note.pages.length - 1)));
+        setActivePageIndexState(clamped);
+        onPageIndexChange?.(clamped);
+      },
+      nextPage: () => {
+        if (note.pages.length <= 1) return;
+        const nextIdx = Math.min(note.pages.length - 1, activePageIndex + 1);
+        if (nextIdx !== activePageIndex) {
+          setActivePageIndexState(nextIdx);
+          onPageIndexChange?.(nextIdx);
+          if (stickyFrameless) onToast(`Page ${nextIdx + 1} of ${note.pages.length}`);
+        }
+      },
+      prevPage: () => {
+        if (note.pages.length <= 1) return;
+        const prevIdx = Math.max(0, activePageIndex - 1);
+        if (prevIdx !== activePageIndex) {
+          setActivePageIndexState(prevIdx);
+          onPageIndexChange?.(prevIdx);
+          if (stickyFrameless) onToast(`Page ${prevIdx + 1} of ${note.pages.length}`);
+        }
+      },
+      firstPage: () => {
+        if (activePageIndex !== 0) {
+          setActivePageIndexState(0);
+          onPageIndexChange?.(0);
+          if (stickyFrameless) onToast(`Page 1 of ${note.pages.length}`);
+        }
+      },
+      lastPage: () => {
+        const lastIdx = Math.max(0, note.pages.length - 1);
+        if (activePageIndex !== lastIdx) {
+          setActivePageIndexState(lastIdx);
+          onPageIndexChange?.(lastIdx);
+          if (stickyFrameless) onToast(`Page ${lastIdx + 1} of ${note.pages.length}`);
+        }
+      },
+      addPage: () => {
+        handleAddContentPage();
+      },
+      getCursorOffset: () => {
+        const el = bodyTextareaRef.current;
+        if (!el) return undefined;
+        return typeof el.selectionStart === 'number' ? el.selectionStart : undefined;
+      },
+      restoreCursorOffset: (offset: number) => {
+        requestAnimationFrame(() => {
+          const el = bodyTextareaRef.current;
+          if (!el) return;
+          el.focus();
+          const clamped = Math.max(0, Math.min(offset, el.value.length));
+          el.setSelectionRange(clamped, clamped);
+        });
+      },
+      insertSlashTrigger: () => {
+        if (currentPage.kind !== 'content' || currentPage.noteType !== 'note') {
+          onToast('Switch to a text note page to insert a "/" slash command.');
+          return;
+        }
+        const el = bodyTextareaRef.current;
+        const currentText = currentPage.body;
+        const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : currentText.length;
+        const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : start;
+        const needsLeadingSpace = start > 0 && !/[\s\n]/.test(currentText[start - 1]);
+        const insertion = needsLeadingSpace ? ' /' : '/';
+        const nextBody = currentText.slice(0, start) + insertion + currentText.slice(end);
+        updateCurrentContentPage((prev) => ({ ...prev, body: nextBody }));
+        requestAnimationFrame(() => {
+          const target = bodyTextareaRef.current;
+          if (target) {
+            target.focus();
+            const caret = start + insertion.length;
+            target.setSelectionRange(caret, caret);
+          }
+        });
+      },
+      executeSlashCommand: () => {
+        if (currentPage.kind !== 'content' || currentPage.noteType !== 'note') {
+          onToast('No slash command found on this page.');
+          return;
+        }
+        const el = bodyTextareaRef.current;
+        const text = currentPage.body;
+        const cursor = el && typeof el.selectionStart === 'number' ? el.selectionStart : text.length;
+        const lineStart = text.lastIndexOf('\n', Math.max(0, cursor - 1)) + 1;
+        const nextNl = text.indexOf('\n', cursor);
+        const lineEnd = nextNl === -1 ? text.length : nextNl;
+        const activeLine = text.slice(lineStart, lineEnd).trim();
+        const match = activeLine.match(/^\/([a-zA-Z0-9_-]+)(?:\s+(.*))?$/);
+        if (!match) {
+          onToast('Place the cursor on a valid "/command" line to execute.');
+          return;
+        }
+        const evt = new CustomEvent('nexus:execute-slash-command', {
+          cancelable: true,
+          detail: {
+            noteId: note.id,
+            pageId: currentPage.id,
+            raw: activeLine,
+            command: match[1],
+            args: (match[2] || '').trim(),
+          },
+        });
+        const handled = !window.dispatchEvent(evt);
+        if (!handled) {
+          onToast(`Slash command "/${match[1]}" dispatched.`);
+        }
+      },
+    };
+    return () => {
+      if (actionRef) actionRef.current = null;
+    };
+  });
 
   // Attach a pasted image strictly onto its own brand-new Image Page (never mixed with text)
   const attachImageAsNewPage = async (blob: Blob, fallbackName?: string) => {
@@ -571,8 +747,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   };
 
   const placeholderNoteTitle = note.isDraft
-    ? `Title (blank saves as INOTE ${Math.min(1000, settings.nextUntitledNumber)})`
-    : `INOTE ${note.autoTitleNumber || Math.min(1000, settings.nextUntitledNumber)}`;
+    ? `Title (blank saves as NeXus ${Math.min(1000, settings.nextUntitledNumber)})`
+    : `NeXus ${note.autoTitleNumber || Math.min(1000, settings.nextUntitledNumber)}`;
 
   const getPageTabLabel = (page: NotePage, index: number) => {
     if (page.kind === 'image') {
@@ -607,10 +783,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         onChange={handleFileSelected}
       />
 
-      {/* === NOTE TOP CORNER BAR ===
-          Left Corner (Always visible on EVERY page): Plus-in-Circle Add Page icon
-          Center: Contextual Mode / Style / Paste Image tools
-          Opposite Right Corner (Always visible on EVERY page): Three-Dot Menu (New Note, Settings, Preferences, Export, Lock) */}
+      {/* === NOTE TOP CORNER BAR (Hidden completely in Sticky Mode 2.0) === */}
+      {!stickyFrameless && (
       <div
         className={`flex items-center justify-between gap-2 border-b shrink-0 ${
           compact ? 'px-2.5 py-2' : 'px-4 py-2.5'
@@ -794,6 +968,20 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   <span>Export &amp; Share</span>
                 </button>
 
+                {onPopOutSticky && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowThreeDotMenu(false);
+                      onPopOutSticky(note, activePageIndex);
+                    }}
+                    className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-neutral-800 hover:bg-neutral-50 transition-colors text-left"
+                  >
+                    <PictureInPicture2 className="w-4 h-4 text-neutral-500" />
+                    <span>Open in Sticky Mode</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -829,7 +1017,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-50 transition-colors text-left"
                 >
                   <Lock className="w-4 h-4 text-neutral-500" />
-                  <span>Lock INotes</span>
+                  <span>
+                    {settings.biometricUnlockEnabled || settings.pinLockEnabled
+                      ? 'Lock NeXus Now'
+                      : 'App Lock (Settings)'}
+                  </span>
                 </button>
 
                 {!note.isDraft && (
@@ -850,9 +1042,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           )}
         </div>
       </div>
+      )}
 
-      {/* Expandable Font & Paper Color Bar */}
-      {showStyleDrawer && (
+      {/* Expandable Font & Paper Color Bar (Hidden in Sticky Mode 2.0) */}
+      {!stickyFrameless && showStyleDrawer && (
         <div
           className={`border-b shrink-0 flex flex-wrap items-center gap-4 ${
             compact ? 'px-3 py-2.5' : 'px-5 py-3'
@@ -949,7 +1142,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         </div>
       )}
 
-      {/* === MULTI-PAGE NAVIGATION BAR === */}
+      {/* === MULTI-PAGE NAVIGATION BAR (Hidden in Sticky Mode 2.0) === */}
+      {!stickyFrameless && (
       <div
         className={`flex items-center justify-between gap-2 border-b shrink-0 ${
           compact ? 'px-3 py-1.5' : 'px-5 py-2'
@@ -1034,66 +1228,80 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* === MAIN SCROLLABLE PAPER BODY === */}
-      <div className={`flex-1 overflow-y-auto ${compact ? 'p-4' : 'px-6 sm:px-9 py-6'}`}>
-        {/* Note Title Header (Editable across all pages) */}
-        <input
-          type="text"
-          value={localTitle}
-          onFocus={() => {
-            titleFocusedRef.current = true;
-          }}
-          onBlur={handleNoteTitleBlur}
-          onChange={(e) => handleNoteTitleChange(e.target.value)}
-          placeholder={placeholderNoteTitle}
-          maxLength={140}
-          aria-label="Note title"
-          className={`w-full bg-transparent font-bold tracking-tight focus:outline-none ${fontOpt.className} ${
-            compact ? 'text-xl' : 'text-2xl sm:text-3xl'
-          }`}
-          style={{ color: theme.text }}
-        />
+      <div
+        className={`flex-1 overflow-y-auto ${
+          stickyFrameless
+            ? 'p-3.5'
+            : compact
+              ? 'p-4'
+              : 'px-6 sm:px-9 py-6'
+        }`}
+      >
+        {/* Note Title Header & Quiet Metadata Line (Hidden in Sticky Mode 2.0 so ONLY the note editing surface appears) */}
+        {!stickyFrameless && (
+          <>
+            <input
+              type="text"
+              value={localTitle}
+              onFocus={() => {
+                titleFocusedRef.current = true;
+              }}
+              onBlur={handleNoteTitleBlur}
+              onChange={(e) => handleNoteTitleChange(e.target.value)}
+              placeholder={placeholderNoteTitle}
+              maxLength={140}
+              aria-label="Note title"
+              className={`w-full bg-transparent font-bold tracking-tight focus:outline-none ${fontOpt.className} ${
+                compact ? 'text-xl' : 'text-2xl sm:text-3xl'
+              }`}
+              style={{ color: theme.text }}
+            />
 
-        {/* Quiet Unboxed Metadata Line */}
-        <div
-          className="mt-1.5 mb-5 flex flex-wrap items-center gap-2 text-xs tabular-nums"
-          style={{ color: theme.mutedText }}
-        >
-          <span>
-            {note.isDraft
-              ? 'Unsaved blank draft'
-              : `Auto-saved ${new Date(note.updatedAtMs).toLocaleTimeString([], {
-                  hour: 'numeric',
-                  minute: '2-digit',
-                })}`}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            Page {activePageIndex + 1} of {note.pages.length}
-          </span>
-          {currentPage.kind === 'content' && currentPage.noteType === 'todo' && totalTodoCount > 0 && (
-            <>
+            {/* Quiet Unboxed Metadata Line */}
+            <div
+              className="mt-1.5 mb-5 flex flex-wrap items-center gap-2 text-xs tabular-nums"
+              style={{ color: theme.mutedText }}
+            >
+              <span>
+                {note.isDraft
+                  ? 'Unsaved blank draft'
+                  : `Auto-saved ${new Date(note.updatedAtMs).toLocaleTimeString([], {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}`}
+              </span>
               <span aria-hidden="true">·</span>
               <span>
-                {doneCount}/{totalTodoCount} done
+                Page {activePageIndex + 1} of {note.pages.length}
               </span>
-            </>
-          )}
-          {note.useCustomKeywords && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>Per-note keyword colors active</span>
-            </>
-          )}
-        </div>
+              {currentPage.kind === 'content' && currentPage.noteType === 'todo' && totalTodoCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {doneCount}/{totalTodoCount} done
+                  </span>
+                </>
+              )}
+              {note.useCustomKeywords && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Per-note keyword colors active</span>
+                </>
+              )}
+            </div>
+          </>
+        )}
 
         {/* ============================================================
             PAGE KIND A: IMAGE-ONLY PAGE (Strict separation from text!)
             ============================================================ */}
         {currentPage.kind === 'image' && (
           <div className="flex flex-col gap-4">
-            {/* Optional Image Title Input (auto-titled "Image 1", "Image 2", ... when blank) */}
+            {/* Optional Image Title Input (Hidden in Sticky Mode 2.0 so only the image surface shows) */}
+            {!stickyFrameless && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex-1 min-w-[200px]">
                 <label
@@ -1156,6 +1364,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 )}
               </div>
             </div>
+            )}
 
             {/* Dedicated Full-Page Image Canvas */}
             <div
@@ -1185,9 +1394,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               )}
             </div>
 
-            <p className="text-xs" style={{ color: theme.mutedText }}>
-              Images are kept on their own page separate from text. Tap the image to open red fountain pen markup, eraser, or edge/freehand/geometrical crop — or tap the + circle in the top-left corner to add a text page.
-            </p>
+            {!stickyFrameless && (
+              <p className="text-xs" style={{ color: theme.mutedText }}>
+                Images are kept on their own page separate from text. Tap the image to open red fountain pen markup, eraser, or edge/freehand/geometrical crop — or tap the + circle in the top-left corner to add a text page.
+              </p>
+            )}
           </div>
         )}
 
@@ -1198,18 +1409,23 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           <>
             {/* Regular Note (Keyboard Input) */}
             {currentPage.noteType === 'note' && (
-              <div className="mb-6">
+              <div className={stickyFrameless ? 'min-h-full' : 'mb-6'}>
                 <KeywordTextarea
                   value={currentPage.body}
                   onChange={(val) => updateCurrentContentPage((prev) => ({ ...prev, body: val }))}
                   rules={effectiveRules}
-                  placeholder="Start typing your sticky note... Tap Handwrite above to write with your finger or stylus instead of the keyboard."
+                  placeholder={
+                    stickyFrameless
+                      ? 'Write your note...'
+                      : 'Start typing your sticky note... Tap Handwrite above to write with your finger or stylus instead of the keyboard.'
+                  }
                   fontClassName={fontOpt.className}
                   fontSizePx={sizeSpec.px}
                   lineHeightPx={sizeSpec.leading}
                   textColor={theme.text}
                   mutedColor={theme.mutedText}
-                  minHeightPx={compact ? 170 : 260}
+                  minHeightPx={stickyFrameless ? 220 : compact ? 170 : 260}
+                  externalTextareaRef={bodyTextareaRef}
                 />
               </div>
             )}
@@ -1595,8 +1811,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               </div>
             )}
 
-            {/* Quick-Add Table & Handwriting Input toggle when in Note / List / To-Do mode */}
-            {currentPage.noteType !== 'table' && (
+            {/* Quick-Add Table & Handwriting Input toggle (Hidden in Sticky Mode 2.0) */}
+            {!stickyFrameless && currentPage.noteType !== 'table' && (
               <div className="mb-4 flex flex-wrap items-center gap-2">
                 {currentPage.noteType !== 'handwriting' && (
                   <button

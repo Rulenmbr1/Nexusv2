@@ -1,6 +1,39 @@
 import React, { useRef } from 'react';
 import type { KeywordRule } from '../types/notes';
 import { segmentTextWithKeywords } from '../lib/keywords';
+import { HYPERLINK_ROYAL_PURPLE } from '../lib/uiThemes';
+
+const URL_SPLIT_REGEX = /(https?:\/\/[^\s<>()]+|www\.[^\s<>()]+)/gi;
+const URL_TEST_REGEX = /^(https?:\/\/[^\s<>()]+|www\.[^\s<>()]+)$/i;
+
+interface RenderToken {
+  text: string;
+  color?: string;
+  isLink?: boolean;
+}
+
+/**
+ * Splits text so URLs are always styled in exclusive Royal Purple (#834DD8),
+ * while non-URL text retains global/per-note keyword coloring.
+ */
+function segmentTextWithLinksAndKeywords(text: string, rules: KeywordRule[]): RenderToken[] {
+  if (!text) return [];
+  const parts = text.split(URL_SPLIT_REGEX);
+  const tokens: RenderToken[] = [];
+
+  for (const part of parts) {
+    if (!part) continue;
+    if (URL_TEST_REGEX.test(part)) {
+      tokens.push({ text: part, color: HYPERLINK_ROYAL_PURPLE, isLink: true });
+    } else {
+      const kwSegs = segmentTextWithKeywords(part, rules);
+      for (const seg of kwSegs) {
+        tokens.push({ text: seg.text, color: seg.color });
+      }
+    }
+  }
+  return tokens;
+}
 
 interface HighlightedTextProps {
   text: string;
@@ -14,20 +47,24 @@ export const HighlightedText: React.FC<HighlightedTextProps> = ({
   className,
 }) => {
   if (!text) return null;
-  const segments = segmentTextWithKeywords(text, rules);
+  const tokens = segmentTextWithLinksAndKeywords(text, rules);
   return (
     <span className={className}>
-      {segments.map((seg, idx) =>
-        seg.color ? (
+      {tokens.map((tok, idx) =>
+        tok.isLink ? (
           <span
             key={idx}
-            style={{ color: seg.color }}
-            className="font-semibold"
+            className="nx-link font-medium"
+            style={{ color: HYPERLINK_ROYAL_PURPLE }}
           >
-            {seg.text}
+            {tok.text}
+          </span>
+        ) : tok.color ? (
+          <span key={idx} style={{ color: tok.color }} className="font-semibold">
+            {tok.text}
           </span>
         ) : (
-          <React.Fragment key={idx}>{seg.text}</React.Fragment>
+          <React.Fragment key={idx}>{tok.text}</React.Fragment>
         )
       )}
     </span>
@@ -46,11 +83,12 @@ interface KeywordTextareaProps {
   textColor: string;
   mutedColor: string;
   minHeightPx?: number;
+  externalTextareaRef?: React.MutableRefObject<HTMLTextAreaElement | null>;
 }
 
 /**
- * Live keyword-colored textarea using a pixel-matched backdrop + transparent-text input layer.
- * Preserves native caret, selection, undo/redo, and paste while instantly highlighting keywords.
+ * Live keyword- and hyperlink-colored textarea using a pixel-matched backdrop + transparent-text
+ * input layer. URLs always render in Royal Purple (#834DD8) across every theme.
  */
 export const KeywordTextarea: React.FC<KeywordTextareaProps> = ({
   value,
@@ -64,6 +102,7 @@ export const KeywordTextarea: React.FC<KeywordTextareaProps> = ({
   textColor,
   mutedColor,
   minHeightPx = 220,
+  externalTextareaRef,
 }) => {
   const backdropRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -75,7 +114,7 @@ export const KeywordTextarea: React.FC<KeywordTextareaProps> = ({
     }
   };
 
-  const segments = segmentTextWithKeywords(value, rules);
+  const tokens = segmentTextWithLinksAndKeywords(value, rules);
   const sharedTypography: React.CSSProperties = {
     fontSize: `${fontSizePx}px`,
     lineHeight: `${lineHeightPx}px`,
@@ -102,13 +141,21 @@ export const KeywordTextarea: React.FC<KeywordTextareaProps> = ({
           <span style={{ color: mutedColor, opacity: 0.7 }}>{placeholder}</span>
         ) : (
           <>
-            {segments.map((seg, idx) =>
-              seg.color ? (
-                <span key={idx} style={{ color: seg.color }}>
-                  {seg.text}
+            {tokens.map((tok, idx) =>
+              tok.isLink ? (
+                <span
+                  key={idx}
+                  className="nx-link"
+                  style={{ color: HYPERLINK_ROYAL_PURPLE }}
+                >
+                  {tok.text}
+                </span>
+              ) : tok.color ? (
+                <span key={idx} style={{ color: tok.color }}>
+                  {tok.text}
                 </span>
               ) : (
-                <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                <React.Fragment key={idx}>{tok.text}</React.Fragment>
               )
             )}
             {/* Trailing space ensures final blank newline height matches textarea */}
@@ -119,7 +166,10 @@ export const KeywordTextarea: React.FC<KeywordTextareaProps> = ({
 
       {/* Actual Interactive Textarea (transparent text, crisp visible caret) */}
       <textarea
-        ref={textareaRef}
+        ref={(el) => {
+          textareaRef.current = el;
+          if (externalTextareaRef) externalTextareaRef.current = el;
+        }}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onScroll={handleScroll}
@@ -154,7 +204,7 @@ interface KeywordInlineInputProps {
 }
 
 /**
- * Single-line input that renders matching keywords in their configured text color while editing.
+ * Single-line input that renders hyperlinks in Royal Purple and matching keywords in their color.
  */
 export const KeywordInlineInput: React.FC<KeywordInlineInputProps> = ({
   value,
@@ -171,7 +221,7 @@ export const KeywordInlineInput: React.FC<KeywordInlineInputProps> = ({
 }) => {
   const backdropRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const segments = segmentTextWithKeywords(value, rules);
+  const tokens = segmentTextWithLinksAndKeywords(value, rules);
 
   const syncScroll = () => {
     requestAnimationFrame(() => {
@@ -196,13 +246,21 @@ export const KeywordInlineInput: React.FC<KeywordInlineInputProps> = ({
         {value.length === 0 ? (
           <span style={{ color: mutedColor, opacity: 0.65 }}>{placeholder}</span>
         ) : (
-          segments.map((seg, idx) =>
-            seg.color ? (
-              <span key={idx} style={{ color: seg.color }}>
-                {seg.text}
+          tokens.map((tok, idx) =>
+            tok.isLink ? (
+              <span
+                key={idx}
+                className="nx-link"
+                style={{ color: HYPERLINK_ROYAL_PURPLE }}
+              >
+                {tok.text}
+              </span>
+            ) : tok.color ? (
+              <span key={idx} style={{ color: tok.color }}>
+                {tok.text}
               </span>
             ) : (
-              <React.Fragment key={idx}>{seg.text}</React.Fragment>
+              <React.Fragment key={idx}>{tok.text}</React.Fragment>
             )
           )
         )}

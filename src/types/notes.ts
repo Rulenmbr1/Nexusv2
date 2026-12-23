@@ -45,6 +45,17 @@ export type ListStyle = 'bullet' | 'numbered';
 
 export type SortBy = 'dateDesc' | 'titleAsc';
 
+export type AutoLockDelay = 'immediately' | '1' | '5' | '15' | '30' | 'never';
+
+export type StickyWindowAppearance = 'rounded' | 'sharp' | 'elevated';
+
+export type QuickCaptureDestination = 'new' | 'lastActive' | 'specific';
+
+export interface ShortcutOverride {
+  combo?: string;
+  enabled?: boolean;
+}
+
 export interface KeywordRule {
   id: string;
   keyword: string;
@@ -144,6 +155,40 @@ export interface UserSettings {
   sortBy: SortBy;
   globalKeywords: KeywordRule[];
   stickyAlwaysOnTop: boolean;
+  /** Off by default; when enabled in Settings, notes require a 5-digit PIN on launch or when locked */
+  pinLockEnabled: boolean;
+  /** Off by default; enables local OS biometric unlock (Windows Hello, Face ID, Touch ID, BiometricPrompt) */
+  biometricUnlockEnabled: boolean;
+  /** Inactivity timeout before NeXus locks automatically when app lock is active */
+  autoLockDelay: AutoLockDelay;
+  /** When enabled, closing/reopening NeXus requires authentication on next launch */
+  lockOnClose: boolean;
+  /** Selected UI color theme family (Cobalt Forge, Emerald Steel, Amber Slate) */
+  uiTheme: 'cobalt' | 'emerald' | 'amber';
+  /** Light or Dark appearance mode for the selected theme family */
+  uiMode: 'light' | 'dark';
+  /** Sticky Mode 2.0: reopen previously open sticky notes on startup */
+  restoreStickyNotesAtStartup: boolean;
+  /** Sticky Mode 2.0: default Always on Top state for new sticky windows */
+  stickyDefaultAlwaysOnTop: boolean;
+  /** Sticky Mode 2.0: default window opacity percentage (45..100) */
+  stickyDefaultTransparency: number;
+  /** Sticky Mode 2.0: remember per-note sticky window positions & sizes */
+  stickyRememberPositions: boolean;
+  /** Sticky Mode 2.0: visual edge/shadow style */
+  stickyWindowAppearance: StickyWindowAppearance;
+  /** Dedicated Keyboard Shortcut System: enable in-app shortcuts */
+  appShortcutsEnabled: boolean;
+  /** Dedicated Keyboard Shortcut System: enable OS-level global shortcuts */
+  globalShortcutsEnabled: boolean;
+  /** Per-shortcut key combo and enabled overrides keyed by ShortcutId */
+  shortcutOverrides: Record<string, ShortcutOverride>;
+  /** Global Quick Capture: enable global quick capture hotkey & window */
+  quickCaptureEnabled: boolean;
+  /** Global Quick Capture: default save destination */
+  quickCaptureDefaultDestination: QuickCaptureDestination;
+  /** Global Quick Capture: specific target note ID when destination is 'specific' */
+  quickCaptureTargetNoteId: string;
 }
 
 export interface FloatingWindowRect {
@@ -373,6 +418,23 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
     { id: 'kw-done', keyword: 'DONE', color: '#047857', caseSensitive: false },
   ],
   stickyAlwaysOnTop: false,
+  pinLockEnabled: false,
+  biometricUnlockEnabled: false,
+  autoLockDelay: '5',
+  lockOnClose: true,
+  uiTheme: 'cobalt',
+  uiMode: 'light',
+  restoreStickyNotesAtStartup: true,
+  stickyDefaultAlwaysOnTop: true,
+  stickyDefaultTransparency: 100,
+  stickyRememberPositions: true,
+  stickyWindowAppearance: 'rounded',
+  appShortcutsEnabled: true,
+  globalShortcutsEnabled: true,
+  shortcutOverrides: {},
+  quickCaptureEnabled: true,
+  quickCaptureDefaultDestination: 'new',
+  quickCaptureTargetNoteId: '',
 };
 
 export function createId(prefix: string): string {

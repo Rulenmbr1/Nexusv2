@@ -2,12 +2,12 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.inotes.app',
-  appName: 'INotes',
+  appName: 'NeXus',
   webDir: 'dist',
   ios: {
-    scheme: 'INotes',
+    scheme: 'NeXus',
     contentInset: 'automatic',
-    backgroundColor: '#F6F6F4',
+    backgroundColor: '#090B12',
     allowsLinkPreview: false,
     scrollEnabled: true,
     preferredContentMode: 'mobile',

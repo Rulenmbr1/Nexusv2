@@ -6,20 +6,26 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const isElectronBuild = process.env.ELECTRON_BUILD === 'true';
+  const isCapacitorBuild = process.env.CAPACITOR_BUILD === 'true';
+
   return {
+    base: isElectronBuild ? './' : '/',
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
+      !isElectronBuild &&
+        !isCapacitorBuild &&
+        VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['favicon.ico', 'nexus-logo.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'INotes — Sticky Note Notepad',
-          short_name: 'INotes',
-          description: 'Sticky note notepad with custom fonts, paper colors, lists, to-dos, 3x10 tables, keyword coloring, clipboard images, and PDF export.',
-          theme_color: '#F6F6F4',
-          background_color: '#F6F6F4',
+          name: 'NeXus — Sticky Note Workspace',
+          short_name: 'NeXus',
+          description: 'NeXus sticky note workspace with always-on-top windows, custom fonts, paper colors, lists, to-dos, 3x10 tables, keyword coloring, clipboard images, and PDF export.',
+          theme_color: '#090B12',
+          background_color: '#090B12',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -79,7 +85,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: process.env.DISABLE_HMR !== 'true',
           type: 'module',
         },
       }),

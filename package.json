@@ -1,46 +1,76 @@
 {
-  "name": "inotes",
+  "name": "nexus",
   "private": true,
-  "version": "1.0.0",
+  "version": "3.0.0",
+  "nexusVersion": "3.0",
+  "description": "NeXus — Multi-page sticky note workspace with always-on-top windows, keyword highlighting, handwriting, tables, clipboard images, and PDF export.",
+  "author": "NeXus",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist release server.js",
     "lint": "tsc --noEmit",
-    "ios:sync": "npm run build && npx cap sync ios",
+    "electron:build:web": "node scripts/build-electron-web.mjs",
+    "electron:dev": "node scripts/run-electron-dev.mjs",
+    "electron:start": "npm run electron:build:web && electron .",
+    "win:portable": "npm run electron:build:web && electron-builder --win portable",
+    "win:installer": "npm run electron:build:web && electron-builder --win nsis",
+    "win:update": "npm run electron:build:web && electron-builder --win nsis portable",
+    "win:dist": "npm run electron:build:web && electron-builder --win",
+    "version:fix": "node scripts/bump-version.mjs fix",
+    "version:feature": "node scripts/bump-version.mjs feature",
+    "ios:build:web": "node scripts/build-ios-web.mjs",
+    "ios:sync": "npm run ios:build:web && npx cap sync ios",
     "ios:open": "npx cap open ios",
-    "ios:ipa": "bash scripts/build-ipa.sh"
+    "ios:ipa": "bash scripts/build-ipa.sh",
+    "ios:ipa:unsigned": "bash scripts/build-ipa.sh --unsigned"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   },
   "dependencies": {
     "@capacitor/cli": "^8.7.1",
     "@capacitor/core": "^8.7.1",
     "@capacitor/ios": "^8.7.1",
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
-    "@google/genai": "^2.4.0",
-    "@tailwindcss/vite": "^4.3.3",
-    "@vitejs/plugin-react": "^6.1.1",
-    "dotenv": "^17.2.3",
-    "eslint": "^10.17.0",
-    "express": "^4.21.2",
-    "firebase": "^13.5.1",
     "jspdf": "^4.2.1",
-    "lucide-react": "^0.546.0",
-    "react": "^19.0.1",
-    "react-dom": "^19.0.1",
-    "vite": "^8.3.0",
-    "vite-plugin-pwa": "^2.0.0"
+    "lucide-react": "^1.95.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^22.14.0",
-    "@types/react": "^19.3.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
-    "tailwindcss": "^4.3.3",
-    "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "^15.0.9"
+    },
+    "app-builder-lib": {
+      "semver@7": "^7.8.6",
+      "minimatch@10": "^11.0.21",
+      "tar@7": "^8.1.12",
+      "plist": "^5.0.1"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.21"
+    },
+    "node-gyp": {
+      "tar@7": "^8.1.12"
+    },
+    "plist": "^5.0.1"
   }
 }

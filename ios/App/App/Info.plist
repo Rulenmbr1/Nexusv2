@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>INotes</string>
+	<string>NeXus</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -29,13 +29,13 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>INotes uses the camera so you can capture and attach photos directly inside your sticky notes.</string>
+	<string>NeXus uses the camera so you can capture and attach photos directly inside your sticky notes.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>INotes uses Face ID to unlock your protected sticky notes without entering your 5-digit PIN.</string>
+	<string>NeXus uses Face ID or Touch ID to unlock your notes locally on this device.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>INotes saves exported note images and annotated snapshots to your photo library.</string>
+	<string>NeXus saves exported note images and annotated snapshots to your photo library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>INotes accesses your photo library so you can insert, crop, and annotate images inside your notes.</string>
+	<string>NeXus accesses your photo library so you can insert, crop, and annotate images inside your notes.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -68,7 +68,7 @@
 	<key>UIRequiresFullScreen</key>
 	<false/>
 	<key>UIStatusBarStyle</key>
-	<string>UIStatusBarStyleDarkContent</string>
+	<string>UIStatusBarStyleLightContent</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
